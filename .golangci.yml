@@ -1,0 +1,19 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+  exclusions:
+    rules:
+      # Tests build SQL for throwaway databases, run the built server binary,
+      # and ignore errors from closing throwaway resources.
+      - path: (_test\.go|internal/servertest/)
+        linters: [gosec, noctx, errcheck]
+formatters:
+  enable:
+    - gofmt
+    - goimports
