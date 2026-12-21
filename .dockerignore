@@ -1,0 +1,6 @@
+.git
+.github
+.claude
+.scratch
+*.md
+!go.sum

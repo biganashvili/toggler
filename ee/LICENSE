@@ -1,0 +1,22 @@
+Toggler Enterprise Edition License
+
+DRAFT: placeholder pending legal review. Not yet a binding license.
+
+Copyright (c) 2026 the Toggler authors. All rights reserved.
+
+The code in this directory ("/ee") is not covered by the Apache License 2.0
+that applies to the rest of this repository.
+
+1. You may read and modify this code, and run it for development and testing.
+2. Using it in production requires a valid, unexpired Toggler license file
+   obtained from the Toggler authors, for the number of instances and the
+   features that license covers.
+3. You may not remove, disable or work around the license checks, or
+   redistribute, sublicense or sell this code or modified copies of it,
+   except as your license agreement allows.
+4. THIS CODE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT
+   SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY
+   ARISING FROM THE USE OF THIS CODE.
+
+Code outside this directory remains under the Apache License 2.0 (see the
+LICENSE file at the repository root).
