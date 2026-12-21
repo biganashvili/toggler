@@ -4,7 +4,6 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/biganashvili/toggler/internal/ratelimit"
@@ -15,7 +14,7 @@ import (
 type limits struct {
 	apiPerIP      *ratelimit.Limiter // every /api/v1 request
 	apiPerUser    *ratelimit.Limiter // every signed-in request
-	loginPerIP    *ratelimit.Limiter // login attempts
+	authPerIP     *ratelimit.Limiter // login and setup attempts
 	loginPerEmail *ratelimit.Limiter // login attempts per account
 }
 
@@ -23,7 +22,7 @@ func newLimits() limits {
 	return limits{
 		apiPerIP:      ratelimit.New(600, 100*time.Millisecond), // 600 at once, 10/s after
 		apiPerUser:    ratelimit.New(300, 200*time.Millisecond), // 300 at once, 5/s after
-		loginPerIP:    ratelimit.New(20, 3*time.Second),         // 20 at once, 20/min after
+		authPerIP:     ratelimit.New(20, 3*time.Second),         // 20 at once, 20/min after
 		loginPerEmail: ratelimit.New(5, 12*time.Second),         // 5 at once, 5/min after
 	}
 }
@@ -57,5 +56,3 @@ func (h *Handler) limitPerIP(next http.Handler) http.Handler {
 		}
 	})
 }
-
-func emailKey(email string) string { return strings.ToLower(strings.TrimSpace(email)) }

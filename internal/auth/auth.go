@@ -62,14 +62,21 @@ func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, sessionTTL time.Durat
 // Setup creates the first admin. It fails with ErrAlreadySetUp once any user
 // exists, even when several setups race.
 func (s *Service) Setup(ctx context.Context, email, password string) (User, error) {
-	email, err := normalizeEmail(email)
+	email, err := validEmail(email)
 	if err != nil {
 		return User{}, err
 	}
 	if err := validatePassword(password); err != nil {
 		return User{}, err
 	}
-	hash, err := hashPassword(password)
+	// Check cheaply before the costly hash; checked again under the lock.
+	if done, err := s.setUpAlready(ctx); err != nil || done {
+		if done {
+			return User{}, ErrAlreadySetUp
+		}
+		return User{}, err
+	}
+	hash, err := hashPassword(ctx, password)
 	if err != nil {
 		return User{}, err
 	}
@@ -103,8 +110,18 @@ func (s *Service) Setup(ctx context.Context, email, password string) (User, erro
 	return u, nil
 }
 
-func normalizeEmail(email string) (string, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
+func (s *Service) setUpAlready(ctx context.Context) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users)").Scan(&exists)
+	return exists, err
+}
+
+// CanonicalEmail is the form emails are stored, looked up and rate limited by.
+func CanonicalEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+
+// validEmail returns the canonical email, or an error if it isn't valid.
+func validEmail(email string) (string, error) {
+	email = CanonicalEmail(email)
 	addr, err := mail.ParseAddress(email)
 	if err != nil || addr.Address != email {
 		return "", &InvalidInputError{"email", "must be a valid email address"}

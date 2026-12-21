@@ -54,6 +54,21 @@ func Load(getenv func(string) string) (Config, error) {
 	return c, nil
 }
 
+// SecureCookies reports whether session cookies get the Secure flag: yes for
+// an https PUBLIC_URL, and for http on localhost, which browsers treat as
+// secure. On any other plain-http address a Secure cookie would never be sent
+// back, so login could not work.
+func (c Config) SecureCookies() bool {
+	if c.PublicURL.Scheme == "https" {
+		return true
+	}
+	switch c.PublicURL.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
 type reader struct {
 	getenv func(string) string
 	errs   []error

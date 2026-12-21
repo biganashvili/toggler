@@ -19,7 +19,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Both limits are checked before the costly password hash.
-	if !allow(w, h.limits.loginPerIP, clientIP(r)) || !allow(w, h.limits.loginPerEmail, emailKey(in.Email)) {
+	if !allow(w, h.limits.authPerIP, clientIP(r)) || !allow(w, h.limits.loginPerEmail, auth.CanonicalEmail(in.Email)) {
 		return
 	}
 	u, sess, err := h.auth.Login(r.Context(), in.Email, in.Password)
@@ -27,16 +27,10 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
-		Value:    sess.Token,
-		Path:     "/",
-		Expires:  sess.ExpiresAt,
-		MaxAge:   int(time.Until(sess.ExpiresAt).Seconds()),
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	c := h.sessionCookie(sess.Token)
+	c.Expires = sess.ExpiresAt
+	c.MaxAge = max(1, int(time.Until(sess.ExpiresAt).Seconds()))
+	http.SetCookie(w, c)
 	writeJSON(w, http.StatusOK, u)
 }
 
@@ -45,11 +39,22 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
-	})
+	c := h.sessionCookie("")
+	c.MaxAge = -1
+	http.SetCookie(w, c)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// sessionCookie is the session cookie with its hardening attributes (PLAN S5).
+func (h *Handler) sessionCookie(value string) *http.Cookie {
+	return &http.Cookie{
+		Name:     SessionCookie,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   h.secureCookie,
+		SameSite: http.SameSiteLaxMode,
+	}
 }
 
 // sessionToken is the session cookie's value, or "".

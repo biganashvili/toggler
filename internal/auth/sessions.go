@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,7 +22,7 @@ var ErrNoSession = errors.New("not logged in")
 // dummyHash is checked against when the email is unknown, so a login for an
 // unknown email takes as long as one with a wrong password.
 var dummyHash = func() string {
-	h, err := hashPassword("dummy password for timing")
+	h, err := hashPassword(context.Background(), "dummy password for timing")
 	if err != nil {
 		panic(err)
 	}
@@ -38,7 +37,7 @@ type Session struct {
 
 // Login checks the credentials and starts a session.
 func (s *Service) Login(ctx context.Context, email, password string) (User, Session, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
+	email = CanonicalEmail(email)
 	var (
 		u        = User{Tenant: s.tenant}
 		hash     string
@@ -49,13 +48,13 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, Sess
 		   FROM users WHERE tenant_id = $1 AND email = $2`, s.tenant.ID, email).
 		Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &hash, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
-		_, _ = checkPassword(dummyHash, password)
+		_, _ = checkPassword(ctx, dummyHash, password)
 		return User{}, Session{}, ErrBadCredentials
 	}
 	if err != nil {
 		return User{}, Session{}, fmt.Errorf("looking up user: %w", err)
 	}
-	ok, err := checkPassword(hash, password)
+	ok, err := checkPassword(ctx, hash, password)
 	if err != nil {
 		return User{}, Session{}, fmt.Errorf("checking password: %w", err)
 	}
@@ -67,10 +66,19 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, Sess
 	if _, err := rand.Read(raw); err != nil {
 		return User{}, Session{}, err
 	}
-	sess := Session{Token: base64.RawURLEncoding.EncodeToString(raw)}
-	err = s.pool.QueryRow(ctx,
-		`INSERT INTO sessions (id_hash, user_id, expires_at) VALUES ($1, $2, now() + $3::interval)
-		 RETURNING expires_at`, tokenHash(sess.Token), u.ID, s.sessionTTL.String()).Scan(&sess.ExpiresAt)
+	sess := Session{
+		Token:     base64.RawURLEncoding.EncodeToString(raw),
+		ExpiresAt: time.Now().Add(s.sessionTTL).UTC().Truncate(time.Microsecond),
+	}
+	// Starting a session also clears the user's expired ones.
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1 AND expires_at <= now()", u.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO sessions (id_hash, user_id, expires_at) VALUES ($1, $2, $3)",
+			tokenHash(sess.Token), u.ID, sess.ExpiresAt)
+		return err
+	})
 	if err != nil {
 		return User{}, Session{}, fmt.Errorf("creating session: %w", err)
 	}

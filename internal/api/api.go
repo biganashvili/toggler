@@ -16,16 +16,18 @@ const maxBodyBytes = 1 << 20
 
 // Handler serves /api/v1.
 type Handler struct {
-	auth    *auth.Service
-	logger  *slog.Logger
-	limits  limits
-	mux     *http.ServeMux
-	handler http.Handler
+	auth         *auth.Service
+	logger       *slog.Logger
+	limits       limits
+	secureCookie bool
+	mux          *http.ServeMux
+	handler      http.Handler
 }
 
-// New returns the /api/v1 handler.
-func New(authSvc *auth.Service, logger *slog.Logger) *Handler {
-	h := &Handler{auth: authSvc, logger: logger, limits: newLimits(), mux: http.NewServeMux()}
+// New returns the /api/v1 handler. secureCookie sets the session cookie's
+// Secure flag.
+func New(authSvc *auth.Service, logger *slog.Logger, secureCookie bool) *Handler {
+	h := &Handler{auth: authSvc, logger: logger, limits: newLimits(), secureCookie: secureCookie, mux: http.NewServeMux()}
 	h.mux.HandleFunc("POST /api/v1/setup", h.setup)
 	h.mux.HandleFunc("POST /api/v1/auth/login", h.login)
 	h.mux.HandleFunc("POST /api/v1/auth/logout", h.logout)
@@ -39,6 +41,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.handler.
 func (h *Handler) setup(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Email, Password string }
 	if !h.decode(w, r, &in) {
+		return
+	}
+	// Setup hashes a password, so it shares login's per-IP limit.
+	if !allow(w, h.limits.authPerIP, clientIP(r)) {
 		return
 	}
 	u, err := h.auth.Setup(r.Context(), in.Email, in.Password)

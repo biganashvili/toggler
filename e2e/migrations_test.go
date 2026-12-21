@@ -149,12 +149,12 @@ func TestCopyWithoutAutoMigrateStartsOnceAnotherCopyHasMigrated(t *testing.T) {
 	waiting := env.With("AUTO_MIGRATE", "false")
 
 	srv := servertest.Launch(t, waiting)
-	r := call(t, srv.URL, "POST", "/api/v1/setup", map[string]string{"email": adminEmail, "password": adminPassword}, nil)
+	r := attemptSetup(t, srv, adminEmail)
 	wantStatus(t, r, http.StatusServiceUnavailable)
 
 	servertest.Start(t, env)
 	srv.AwaitStarted(t)
 
-	r = call(t, srv.URL, "POST", "/api/v1/setup", map[string]string{"email": adminEmail, "password": adminPassword}, nil)
+	r = attemptSetup(t, srv, adminEmail)
 	wantStatus(t, r, http.StatusCreated)
 }

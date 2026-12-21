@@ -16,19 +16,19 @@ const adminEmail, adminPassword = "admin@example.com", "correct horse battery st
 func TestSetupCreatesTheFirstAdminOnlyOnce(t *testing.T) {
 	srv := servertest.Start(t, servertest.DefaultEnv(t))
 
-	r := call(t, srv.URL, "POST", "/api/v1/setup", map[string]string{"email": adminEmail, "password": adminPassword}, nil)
+	r := attemptSetup(t, srv, adminEmail)
 	wantStatus(t, r, http.StatusCreated)
 	if r.Body["email"] != adminEmail || r.Body["role"] != "admin" {
 		t.Fatalf("created user = %s, want %s as admin", r.Raw, adminEmail)
 	}
 
-	again := call(t, srv.URL, "POST", "/api/v1/setup", map[string]string{"email": "other@example.com", "password": adminPassword}, nil)
+	again := attemptSetup(t, srv, "other@example.com")
 	wantProblem(t, again, http.StatusConflict)
 }
 
 func TestPasswordsAreStoredAsArgon2idHashes(t *testing.T) {
 	env := servertest.DefaultEnv(t)
-	setUp(t, env)
+	startWithAdmin(t, env)
 
 	var hash string
 	err := servertest.Connect(t, env["DATABASE_URL"]).QueryRow(context.Background(),
@@ -114,5 +114,5 @@ func TestSetupRejectsInvalidInput(t *testing.T) {
 			wantProblem(t, call(t, srv.URL, "POST", "/api/v1/setup", body, nil), http.StatusUnprocessableEntity)
 		})
 	}
-	wantStatus(t, call(t, srv.URL, "POST", "/api/v1/setup", map[string]string{"email": adminEmail, "password": adminPassword}, nil), http.StatusCreated)
+	wantStatus(t, attemptSetup(t, srv, adminEmail), http.StatusCreated)
 }

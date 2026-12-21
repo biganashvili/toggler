@@ -8,11 +8,6 @@ import (
 	"github.com/biganashvili/toggler/internal/servertest"
 )
 
-func attemptLogin(t *testing.T, srv *servertest.Server, email, password string) response {
-	t.Helper()
-	return call(t, srv.URL, "POST", "/api/v1/auth/login", map[string]string{"email": email, "password": password}, nil)
-}
-
 // wantRateLimited checks r is a 429 problem with a Retry-After header.
 func wantRateLimited(t *testing.T, r response) {
 	t.Helper()
@@ -23,7 +18,7 @@ func wantRateLimited(t *testing.T, r response) {
 }
 
 func TestLoginIsLimitedPerAccount(t *testing.T) {
-	srv := setUp(t, servertest.DefaultEnv(t))
+	srv := startWithAdmin(t, servertest.DefaultEnv(t))
 
 	for i := range 5 {
 		r := attemptLogin(t, srv, adminEmail, "wrong password "+fmt.Sprint(i))
@@ -36,9 +31,9 @@ func TestLoginIsLimitedPerAccount(t *testing.T) {
 }
 
 func TestLoginIsLimitedPerIP(t *testing.T) {
-	srv := setUp(t, servertest.DefaultEnv(t))
+	srv := startWithAdmin(t, servertest.DefaultEnv(t))
 
-	for i := range 20 {
+	for i := range 19 { // setup already took one of the 20 attempts
 		r := attemptLogin(t, srv, fmt.Sprintf("user%d@example.com", i), "wrong password")
 		wantProblem(t, r, http.StatusUnauthorized)
 	}
@@ -46,7 +41,7 @@ func TestLoginIsLimitedPerIP(t *testing.T) {
 }
 
 func TestAPIIsLimitedPerAccount(t *testing.T) {
-	srv := setUp(t, servertest.DefaultEnv(t))
+	srv := startWithAdmin(t, servertest.DefaultEnv(t))
 	c := login(t, srv, adminEmail, adminPassword)
 
 	for range 300 {
@@ -64,4 +59,13 @@ func TestAPIIsLimitedPerIP(t *testing.T) {
 		wantProblem(t, call(t, srv.URL, "GET", "/api/v1/me", nil, nil), http.StatusUnauthorized)
 	}
 	wantRateLimited(t, call(t, srv.URL, "GET", "/api/v1/me", nil, nil))
+}
+
+func TestSetupSharesTheLoginLimitPerIP(t *testing.T) {
+	srv := startWithAdmin(t, servertest.DefaultEnv(t))
+
+	for range 19 { // the first setup already took one attempt
+		wantProblem(t, attemptSetup(t, srv, "late@example.com"), http.StatusConflict)
+	}
+	wantRateLimited(t, attemptSetup(t, srv, "late@example.com"))
 }

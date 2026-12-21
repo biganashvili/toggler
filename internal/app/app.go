@@ -41,6 +41,10 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 		return exitConfig
 	}
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	if !cfg.SecureCookies() {
+		logger.Warn("session cookies are not Secure: PUBLIC_URL is plain http",
+			"public_url", cfg.PublicURL.String(), "fix", "serve over https and set PUBLIC_URL to the https address")
+	}
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -125,7 +129,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	if err != nil {
 		return nil, err
 	}
-	return api.New(auth.NewService(pool, tenant, cfg.SessionTTL), logger), nil
+	return api.New(auth.NewService(pool, tenant, cfg.SessionTTL), logger, cfg.SecureCookies()), nil
 }
 
 // routes serves /healthz at once, and /api/v1 once startup has finished.
