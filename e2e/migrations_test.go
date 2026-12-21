@@ -2,8 +2,11 @@ package e2e
 
 import (
 	"context"
+	"net/http"
 	"testing"
+	"time"
 
+	"github.com/biganashvili/toggler/internal/migrate"
 	"github.com/biganashvili/toggler/internal/servertest"
 )
 
@@ -26,6 +29,17 @@ func appliedMigrations(t *testing.T, databaseURL string) []int64 {
 		t.Fatal(err)
 	}
 	return versions
+}
+
+func tableExists(t *testing.T, databaseURL, table string) bool {
+	t.Helper()
+	var exists bool
+	err := servertest.Connect(t, databaseURL).QueryRow(context.Background(),
+		"SELECT to_regclass('public.' || $1) IS NOT NULL", table).Scan(&exists)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exists
 }
 
 func countMsg(logs []servertest.LogLine, msg string) int {
@@ -51,11 +65,8 @@ func TestStartupMigratesTheDatabase(t *testing.T) {
 	}
 
 	// The first migration creates the tenants table (SPEC §2).
-	var exists bool
-	err := servertest.Connect(t, env["DATABASE_URL"]).QueryRow(context.Background(),
-		"SELECT to_regclass('public.tenants') IS NOT NULL").Scan(&exists)
-	if err != nil || !exists {
-		t.Fatalf("tenants table missing after startup (err=%v)", err)
+	if !tableExists(t, env["DATABASE_URL"], "tenants") {
+		t.Fatal("tenants table missing after startup")
 	}
 }
 
@@ -94,13 +105,39 @@ func TestAutoMigrateFalseSkipsMigrations(t *testing.T) {
 	if got := countMsg(srv.Logs(), "migration applied"); got != 0 {
 		t.Errorf("applied %d migrations with AUTO_MIGRATE=false, want 0", got)
 	}
-	var exists bool
-	err := servertest.Connect(t, env["DATABASE_URL"]).QueryRow(context.Background(),
-		"SELECT to_regclass('public.schema_migrations') IS NOT NULL").Scan(&exists)
+	if tableExists(t, env["DATABASE_URL"], "schema_migrations") {
+		t.Error("schema_migrations exists, want the database left untouched")
+	}
+}
+
+func TestHealthzAnswersWhileWaitingForTheMigrationLockThenMigrates(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	holder := servertest.Connect(t, env["DATABASE_URL"])
+	ctx := context.Background()
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock($1)", migrate.LockKey); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := servertest.Launch(t, env)
+
+	resp, err := http.Get(srv.URL + "/healthz")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exists {
-		t.Error("schema_migrations exists, want the database left untouched")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz while waiting for the lock = %d, want 200", resp.StatusCode)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := countMsg(srv.Logs(), "migration applied"); got != 0 {
+		t.Fatalf("applied %d migrations while another session held the lock, want 0", got)
+	}
+
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_unlock($1)", migrate.LockKey); err != nil {
+		t.Fatal(err)
+	}
+	srv.AwaitStarted(t)
+	if len(appliedMigrations(t, env["DATABASE_URL"])) == 0 {
+		t.Fatal("no migrations applied after the lock was released")
 	}
 }

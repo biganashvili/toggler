@@ -31,6 +31,11 @@ const serverPackage = "github.com/biganashvili/toggler/cmd/server"
 
 var binary string
 
+const (
+	startTimeout = 15 * time.Second // to start listening, or to exit on its own
+	stopTimeout  = 10 * time.Second // to exit after SIGTERM
+)
+
 // Main builds the server program once, then runs the package's tests.
 // Call it from TestMain.
 func Main(m *testing.M) {
@@ -127,18 +132,20 @@ func (s *Server) Logs() []LogLine { return s.proc.logs() }
 func (s *Server) Stop(t testing.TB) Result {
 	t.Helper()
 	_ = s.proc.cmd.Process.Signal(syscall.SIGTERM)
-	return s.proc.wait(t, 10*time.Second)
+	return s.proc.wait(t, stopTimeout)
 }
 
-// Start runs the server and waits until it is listening. The process is
-// stopped when the test ends.
+// Start runs the server and waits until it has started: listening and, with
+// AUTO_MIGRATE on, migrated. The process is stopped when the test ends.
 func Start(t testing.TB, env Env) *Server {
 	t.Helper()
-	return awaitListening(t, startProcess(t, env))
+	s := Launch(t, env)
+	s.AwaitStarted(t)
+	return s
 }
 
 // StartMany launches n copies of the server at the same moment, all with the
-// same env, then waits until every one is listening.
+// same env, then waits until every one has started.
 func StartMany(t testing.TB, env Env, n int) []*Server {
 	t.Helper()
 	procs := make([]*process, n)
@@ -147,27 +154,44 @@ func StartMany(t testing.TB, env Env, n int) []*Server {
 	}
 	servers := make([]*Server, n)
 	for i, p := range procs {
-		servers[i] = awaitListening(t, p)
+		servers[i] = &Server{URL: awaitLog(t, p, "listening"), proc: p}
+		servers[i].AwaitStarted(t)
 	}
 	return servers
 }
 
-func awaitListening(t testing.TB, p *process) *Server {
+// Launch runs the server and returns as soon as it is listening, possibly
+// before it has finished migrating.
+func Launch(t testing.TB, env Env) *Server {
 	t.Helper()
-	deadline := time.After(15 * time.Second)
+	p := startProcess(t, env)
+	return &Server{URL: awaitLog(t, p, "listening"), proc: p}
+}
+
+// AwaitStarted waits until the server logs that it has fully started.
+func (s *Server) AwaitStarted(t testing.TB) {
+	t.Helper()
+	awaitLog(t, s.proc, "started")
+}
+
+// awaitLog waits for a log line with the given msg and returns http://<addr>
+// if the line carries an addr.
+func awaitLog(t testing.TB, p *process, msg string) string {
+	t.Helper()
+	deadline := time.After(startTimeout)
 	for {
 		for _, l := range p.logs() {
-			if l.Msg() == "listening" {
+			if l.Msg() == msg {
 				addr, _ := l["addr"].(string)
-				return &Server{URL: "http://" + addr, proc: p}
+				return "http://" + addr
 			}
 		}
 		select {
 		case <-p.done:
 			r := p.result()
-			t.Fatalf("server exited with code %d before listening; logs:\n%s", r.ExitCode, r.Output)
+			t.Fatalf("server exited with code %d before logging %q; logs:\n%s", r.ExitCode, msg, r.Output)
 		case <-deadline:
-			t.Fatalf("server did not start listening within 15s; logs:\n%s", p.output())
+			t.Fatalf("server did not log %q within %s; logs:\n%s", msg, startTimeout, p.output())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
@@ -177,7 +201,7 @@ func awaitListening(t testing.TB, p *process) *Server {
 // configuration is invalid.
 func Run(t testing.TB, env Env) Result {
 	t.Helper()
-	return startProcess(t, env).wait(t, 15*time.Second)
+	return startProcess(t, env).wait(t, startTimeout)
 }
 
 // Result is how a server process ended.
@@ -242,7 +266,7 @@ func startProcess(t testing.TB, env Env) *process {
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 			select {
 			case <-p.done:
-			case <-time.After(10 * time.Second):
+			case <-time.After(stopTimeout):
 				_ = cmd.Process.Kill()
 				<-p.done
 			}

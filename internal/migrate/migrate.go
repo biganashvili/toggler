@@ -21,10 +21,11 @@ import (
 )
 
 //go:embed sql/*.sql
-var files embed.FS
+var sqlFiles embed.FS
 
-// lockKey identifies the migration advisory lock: "toggler" as a number.
-const lockKey int64 = 0x746f67676c6572
+// LockKey identifies the migration advisory lock ("toggler" as a number).
+// Every server copy takes it before migrating.
+const LockKey int64 = 0x746f67676c6572
 
 type migration struct {
 	version int64
@@ -34,7 +35,7 @@ type migration struct {
 
 // Run applies every migration that hasn't been applied yet.
 func Run(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
-	migrations, err := load(files)
+	migrations, err := load(sqlFiles)
 	if err != nil {
 		return err
 	}
@@ -45,11 +46,11 @@ func Run(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
 	}
 	defer conn.Release()
 
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", LockKey); err != nil {
 		return fmt.Errorf("taking the migration lock: %w", err)
 	}
 	defer func() {
-		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", lockKey)
+		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", LockKey)
 	}()
 
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (

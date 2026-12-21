@@ -12,16 +12,21 @@ func TestMissingRequiredSettingStopsServerWithClearError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env := servertest.DefaultEnv(t)
 			delete(env, name)
-
-			res := servertest.Run(t, env)
-
-			if res.ExitCode == 0 {
-				t.Fatalf("server exited with 0, want non-zero; output:\n%s", res.Output)
-			}
-			if !anyErrorMentions(res.Logs, name) {
-				t.Fatalf("no error log line mentions %s; output:\n%s", name, res.Output)
-			}
+			assertStopsWithErrorMentioning(t, env, name)
 		})
+	}
+}
+
+// assertStopsWithErrorMentioning runs the server with env and checks that it
+// exits with a non-zero code and an error log line naming setting.
+func assertStopsWithErrorMentioning(t *testing.T, env servertest.Env, setting string) {
+	t.Helper()
+	res := servertest.Run(t, env)
+	if res.ExitCode == 0 {
+		t.Fatalf("server exited with 0, want non-zero; output:\n%s", res.Output)
+	}
+	if !anyErrorMentions(res.Logs, setting) {
+		t.Fatalf("no error log line mentions %s; output:\n%s", setting, res.Output)
 	}
 }
 
@@ -50,15 +55,13 @@ func TestInvalidSettingStopsServerWithClearError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env := servertest.DefaultEnv(t)
 			env[name] = value
-
-			res := servertest.Run(t, env)
-
-			if res.ExitCode == 0 {
-				t.Fatalf("server exited with 0, want non-zero; output:\n%s", res.Output)
-			}
-			if !anyErrorMentions(res.Logs, name) {
-				t.Fatalf("no error log line mentions %s; output:\n%s", name, res.Output)
-			}
+			assertStopsWithErrorMentioning(t, env, name)
 		})
 	}
+}
+
+func TestLogLevelAcceptsOnlyTheFourNamedLevels(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	env["LOG_LEVEL"] = "info+2"
+	assertStopsWithErrorMentioning(t, env, "LOG_LEVEL")
 }

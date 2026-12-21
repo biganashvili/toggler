@@ -33,16 +33,16 @@ func Load(getenv func(string) string) (Config, error) {
 	r := reader{getenv: getenv}
 	c := Config{
 		DatabaseURL:            r.required("DATABASE_URL"),
-		ListenAddr:             r.str("LISTEN_ADDR", ":8080"),
+		ListenAddr:             r.optional("LISTEN_ADDR", ":8080"),
 		PublicURL:              r.publicURL("PUBLIC_URL"),
 		AutoMigrate:            r.boolean("AUTO_MIGRATE", true),
 		SessionTTL:             r.duration("SESSION_TTL", 168*time.Hour),
-		EmergencyWebhookURL:    r.str("EMERGENCY_WEBHOOK_URL", ""),
-		EmergencyWebhookSecret: r.str("EMERGENCY_WEBHOOK_SECRET", ""),
+		EmergencyWebhookURL:    r.optional("EMERGENCY_WEBHOOK_URL", ""),
+		EmergencyWebhookSecret: r.optional("EMERGENCY_WEBHOOK_SECRET", ""),
 		ReconcileInterval:      r.duration("RECONCILE_INTERVAL", 30*time.Second),
 		UsageRetentionDays:     r.positiveInt("USAGE_RETENTION_DAYS", 90),
 		LogLevel:               r.logLevel("LOG_LEVEL", slog.LevelInfo),
-		OTLPEndpoint:           r.str("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		OTLPEndpoint:           r.optional("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
 		MetricsEnabled:         r.boolean("METRICS_ENABLED", true),
 	}
 	if c.EmergencyWebhookURL != "" && c.EmergencyWebhookSecret == "" {
@@ -63,16 +63,22 @@ func (r *reader) fail(name, problem string) {
 	r.errs = append(r.errs, fmt.Errorf("%s %s", name, problem))
 }
 
-func (r *reader) str(name, def string) string {
-	if v := strings.TrimSpace(r.getenv(name)); v != "" {
+// lookup returns the trimmed value of name, and whether it is set.
+func (r *reader) lookup(name string) (string, bool) {
+	v := strings.TrimSpace(r.getenv(name))
+	return v, v != ""
+}
+
+func (r *reader) optional(name, def string) string {
+	if v, ok := r.lookup(name); ok {
 		return v
 	}
 	return def
 }
 
 func (r *reader) required(name string) string {
-	v := strings.TrimSpace(r.getenv(name))
-	if v == "" {
+	v, ok := r.lookup(name)
+	if !ok {
 		r.fail(name, "is required")
 	}
 	return v
@@ -92,8 +98,8 @@ func (r *reader) publicURL(name string) *url.URL {
 }
 
 func (r *reader) boolean(name string, def bool) bool {
-	v := strings.TrimSpace(r.getenv(name))
-	if v == "" {
+	v, ok := r.lookup(name)
+	if !ok {
 		return def
 	}
 	b, err := strconv.ParseBool(v)
@@ -104,8 +110,8 @@ func (r *reader) boolean(name string, def bool) bool {
 }
 
 func (r *reader) duration(name string, def time.Duration) time.Duration {
-	v := strings.TrimSpace(r.getenv(name))
-	if v == "" {
+	v, ok := r.lookup(name)
+	if !ok {
 		return def
 	}
 	d, err := time.ParseDuration(v)
@@ -116,8 +122,8 @@ func (r *reader) duration(name string, def time.Duration) time.Duration {
 }
 
 func (r *reader) positiveInt(name string, def int) int {
-	v := strings.TrimSpace(r.getenv(name))
-	if v == "" {
+	v, ok := r.lookup(name)
+	if !ok {
 		return def
 	}
 	n, err := strconv.Atoi(v)
@@ -128,13 +134,20 @@ func (r *reader) positiveInt(name string, def int) int {
 }
 
 func (r *reader) logLevel(name string, def slog.Level) slog.Level {
-	v := strings.TrimSpace(r.getenv(name))
-	if v == "" {
+	v, ok := r.lookup(name)
+	if !ok {
 		return def
 	}
-	var l slog.Level
-	if err := l.UnmarshalText([]byte(v)); err != nil {
-		r.fail(name, fmt.Sprintf("must be debug, info, warn or error, got %q", v))
+	switch strings.ToLower(v) {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
 	}
-	return l
+	r.fail(name, fmt.Sprintf("must be debug, info, warn or error, got %q", v))
+	return def
 }
