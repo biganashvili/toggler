@@ -18,7 +18,10 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.6
+          version: v2.16.0
+          # Build the linter with the module's Go version (setup-go above);
+          # prebuilt binaries may target an older Go and refuse the module.
+          install-mode: goinstall
 
   test:
     runs-on: ubuntu-latest

@@ -13,6 +13,12 @@ linters:
       # and ignore errors from closing throwaway resources.
       - path: (_test\.go|internal/servertest/)
         linters: [gosec, noctx, errcheck]
+      # The session cookie's Secure flag deliberately follows PUBLIC_URL
+      # (config.SecureCookies): on for https and localhost, off for plain http
+      # elsewhere, where a Secure cookie would make login impossible.
+      - path: internal/api/session\.go
+        linters: [gosec]
+        text: "G124:"
 formatters:
   enable:
     - gofmt
