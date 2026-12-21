@@ -1,0 +1,121 @@
+// Package auth owns user accounts and their sign-in: the first-admin setup,
+// passwords and sessions.
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/mail"
+	"strings"
+	"time"
+
+	"github.com/biganashvili/toggler/internal/tenants"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Roles in the free edition.
+const (
+	RoleAdmin  = "admin"
+	RoleMember = "member"
+)
+
+const (
+	minPasswordLen = 12
+	maxPasswordLen = 256
+)
+
+// setupLockKey serializes concurrent first-admin setups.
+const setupLockKey int64 = 0x746f67676c6502
+
+// ErrAlreadySetUp means the install already has users.
+var ErrAlreadySetUp = errors.New("setup has already been completed")
+
+// InvalidInputError describes input the caller must correct.
+type InvalidInputError struct{ Field, Problem string }
+
+func (e *InvalidInputError) Error() string { return e.Field + " " + e.Problem }
+
+// User is an account in a tenant.
+type User struct {
+	ID        uuid.UUID      `json:"id"`
+	Email     string         `json:"email"`
+	Role      string         `json:"role"`
+	CreatedAt time.Time      `json:"created_at"`
+	Tenant    tenants.Tenant `json:"tenant"`
+}
+
+// Service runs account and sign-in operations for one tenant.
+type Service struct {
+	pool       *pgxpool.Pool
+	tenant     tenants.Tenant
+	sessionTTL time.Duration
+}
+
+// NewService returns a Service for the given tenant. Sessions last sessionTTL.
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, sessionTTL time.Duration) *Service {
+	return &Service{pool: pool, tenant: tenant, sessionTTL: sessionTTL}
+}
+
+// Setup creates the first admin. It fails with ErrAlreadySetUp once any user
+// exists, even when several setups race.
+func (s *Service) Setup(ctx context.Context, email, password string) (User, error) {
+	email, err := normalizeEmail(email)
+	if err != nil {
+		return User{}, err
+	}
+	if err := validatePassword(password); err != nil {
+		return User{}, err
+	}
+	hash, err := hashPassword(password)
+	if err != nil {
+		return User{}, err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return User{}, err
+	}
+	u := User{ID: id, Email: email, Role: RoleAdmin, Tenant: s.tenant}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", setupLockKey); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users)").Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return ErrAlreadySetUp
+		}
+		return tx.QueryRow(ctx,
+			`INSERT INTO users (id, tenant_id, email, password_hash, role)
+			 VALUES ($1, $2, $3, $4, $5) RETURNING created_at`,
+			u.ID, s.tenant.ID, u.Email, hash, u.Role).Scan(&u.CreatedAt)
+	})
+	if err != nil {
+		if errors.Is(err, ErrAlreadySetUp) {
+			return User{}, err
+		}
+		return User{}, fmt.Errorf("creating the first admin: %w", err)
+	}
+	return u, nil
+}
+
+func normalizeEmail(email string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email {
+		return "", &InvalidInputError{"email", "must be a valid email address"}
+	}
+	return email, nil
+}
+
+func validatePassword(password string) error {
+	n := len([]rune(password))
+	if n < minPasswordLen || n > maxPasswordLen {
+		return &InvalidInputError{"password", fmt.Sprintf("must be %d to %d characters long", minPasswordLen, maxPasswordLen)}
+	}
+	return nil
+}

@@ -100,7 +100,9 @@ func TestAutoMigrateFalseSkipsMigrations(t *testing.T) {
 	env := servertest.DefaultEnv(t)
 	env["AUTO_MIGRATE"] = "false"
 
-	srv := servertest.Start(t, env)
+	srv := servertest.Launch(t, env)
+	r := call(t, srv.URL, "GET", "/healthz", nil, nil)
+	wantStatus(t, r, http.StatusOK)
 
 	if got := countMsg(srv.Logs(), "migration applied"); got != 0 {
 		t.Errorf("applied %d migrations with AUTO_MIGRATE=false, want 0", got)
@@ -140,4 +142,19 @@ func TestHealthzAnswersWhileWaitingForTheMigrationLockThenMigrates(t *testing.T)
 	if len(appliedMigrations(t, env["DATABASE_URL"])) == 0 {
 		t.Fatal("no migrations applied after the lock was released")
 	}
+}
+
+func TestCopyWithoutAutoMigrateStartsOnceAnotherCopyHasMigrated(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	waiting := env.With("AUTO_MIGRATE", "false")
+
+	srv := servertest.Launch(t, waiting)
+	r := call(t, srv.URL, "POST", "/api/v1/setup", map[string]string{"email": adminEmail, "password": adminPassword}, nil)
+	wantStatus(t, r, http.StatusServiceUnavailable)
+
+	servertest.Start(t, env)
+	srv.AwaitStarted(t)
+
+	r = call(t, srv.URL, "POST", "/api/v1/setup", map[string]string{"email": adminEmail, "password": adminPassword}, nil)
+	wantStatus(t, r, http.StatusCreated)
 }

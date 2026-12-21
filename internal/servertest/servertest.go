@@ -333,3 +333,13 @@ func Connect(t testing.TB, databaseURL string) *pgx.Conn {
 	t.Cleanup(func() { conn.Close(context.Background()) })
 	return conn
 }
+
+// With returns a copy of env with key set to value.
+func (e Env) With(key, value string) Env {
+	c := make(Env, len(e)+1)
+	for k, v := range e {
+		c[k] = v
+	}
+	c[key] = value
+	return c
+}

@@ -9,10 +9,14 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/api"
+	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/config"
 	"github.com/biganashvili/toggler/internal/migrate"
+	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -50,25 +54,20 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 		logger.Error("listen failed", "addr", cfg.ListenAddr, "err", err)
 		return exitFailure
 	}
-	srv := &http.Server{Handler: newHandler(logger), ReadHeaderTimeout: 10 * time.Second}
+	routes := newRoutes(logger)
+	srv := &http.Server{Handler: logRequests(logger, routes), ReadHeaderTimeout: 10 * time.Second}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 	logger.Info("listening", "addr", ln.Addr().String())
 
+	go startupWithRetry(ctx, cfg, pool, logger, routes)
+
 	code := exitOK
-	if err := startup(ctx, cfg, pool, logger); err != nil {
-		if ctx.Err() == nil {
-			logger.Error("startup failed", "err", err)
-			code = exitFailure
-		}
-	} else {
-		logger.Info("started")
-		select {
-		case <-ctx.Done():
-		case err := <-serveErr:
-			logger.Error("server stopped", "err", err)
-			code = exitFailure
-		}
+	select {
+	case <-ctx.Done():
+	case err := <-serveErr:
+		logger.Error("server stopped", "err", err)
+		code = exitFailure
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -81,23 +80,79 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 	return code
 }
 
-// startup does the work that must finish before the server is fully started.
-func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) error {
-	if !cfg.AutoMigrate {
-		logger.Info("migrations skipped", "reason", "AUTO_MIGRATE=false")
-		return nil
+// Startup retry backoff: doubles from the first delay up to the maximum.
+const (
+	startupRetryFirst = 1 * time.Second
+	startupRetryMax   = 30 * time.Second
+)
+
+// startupWithRetry runs startup until it succeeds or ctx ends, so a database
+// that is down or not yet migrated at boot doesn't stop the process. /api/v1
+// answers 503 until then; "started" is logged when it succeeds.
+func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, rt *routes) {
+	delay := startupRetryFirst
+	for {
+		h, err := startup(ctx, cfg, pool, logger)
+		if err == nil {
+			rt.api.Store(h)
+			logger.Info("started")
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		logger.Error("startup failed, retrying", "err", err, "retry_in", delay.String())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, startupRetryMax)
 	}
-	return migrate.Run(ctx, pool, logger)
 }
 
-func newHandler(logger *slog.Logger) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+// startup does the work that must finish before the server is fully started,
+// and returns the /api/v1 handler.
+func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (*api.Handler, error) {
+	if cfg.AutoMigrate {
+		if err := migrate.Run(ctx, pool, logger); err != nil {
+			return nil, err
+		}
+	} else {
+		logger.Info("migrations skipped", "reason", "AUTO_MIGRATE=false")
+	}
+	tenant, err := tenants.EnsureDefault(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	return api.New(auth.NewService(pool, tenant, cfg.SessionTTL), logger), nil
+}
+
+// routes serves /healthz at once, and /api/v1 once startup has finished.
+type routes struct {
+	mux *http.ServeMux
+	api atomic.Pointer[api.Handler]
+}
+
+func newRoutes(logger *slog.Logger) *routes {
+	rt := &routes{mux: http.NewServeMux()}
+	rt.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	return logRequests(logger, mux)
+	rt.mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
+		h := rt.api.Load()
+		if h == nil {
+			w.Header().Set("Retry-After", "1")
+			api.WriteProblem(w, http.StatusServiceUnavailable, "the server is starting up")
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+	return rt
 }
+
+func (rt *routes) ServeHTTP(w http.ResponseWriter, r *http.Request) { rt.mux.ServeHTTP(w, r) }
 
 type statusRecorder struct {
 	http.ResponseWriter
