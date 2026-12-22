@@ -40,17 +40,6 @@ func (s *Store) Subscribe(env uuid.UUID) (wake <-chan struct{}, cancel func()) {
 	}
 }
 
-// Subscribers returns the number of open subscriptions.
-func (s *Store) Subscribers() int {
-	s.subs.mu.Lock()
-	defer s.subs.mu.Unlock()
-	n := 0
-	for _, chs := range s.subs.byEnv {
-		n += len(chs)
-	}
-	return n
-}
-
 // wake wakes the subscribers of the given environments, or of every
 // environment if envs is nil.
 func (s *Store) wake(envs []uuid.UUID) {

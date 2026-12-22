@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/biganashvili/toggler/internal/sdkkeys"
+	"github.com/biganashvili/toggler/internal/snapshot"
 )
 
 // stream serves server-sent events (SPEC §4.2): the full snapshot on
@@ -15,12 +16,7 @@ import (
 // again after every change, and a ": ping" comment every heartbeat. It ends
 // when the client goes, the server stops, or the key stops being valid.
 func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
-	hash, ok := keyHash(r)
-	if !ok {
-		h.unauthorized(w)
-		return
-	}
-	snap, ok := h.store.Lookup(hash, time.Now())
+	hash, snap, ok := h.authenticate(r)
 	if !ok {
 		h.unauthorized(w)
 		return
@@ -45,45 +41,63 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	if id, err := strconv.ParseInt(strings.TrimSpace(r.Header.Get("Last-Event-ID")), 10, 64); err == nil && id == snap.Version {
 		sent = id
 	}
-	if snap.Version != sent {
+	// sendIfNewer writes and flushes snap unless the client already has it.
+	sendIfNewer := func(snap *snapshot.Snapshot) error {
+		if snap.Version <= sent {
+			return nil
+		}
 		if _, err := fmt.Fprintf(w, "event: snapshot\nid: %d\ndata: %s\n\n", snap.Version, snap.Body); err != nil {
-			return
+			return err
 		}
 		sent = snap.Version
+		return rc.Flush()
 	}
-	if err := rc.Flush(); err != nil {
+	if err := sendIfNewer(snap); err != nil {
+		return
+	}
+	if err := rc.Flush(); err != nil { // the headers, even with no event
 		return
 	}
 
 	heartbeat := time.NewTicker(h.heartbeat)
 	defer heartbeat.Stop()
 	for {
+		var err error
 		select {
 		case <-r.Context().Done():
 			return
 		case <-h.stop:
 			return
 		case <-heartbeat.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+			// Nothing wakes a stream when its key reaches expires_at, so
+			// each heartbeat checks the key too.
+			if _, ok := h.store.Lookup(hash, time.Now()); !ok {
 				return
+			}
+			if _, err = fmt.Fprint(w, ": ping\n\n"); err == nil {
+				err = rc.Flush()
 			}
 		case <-wake:
 			snap, ok := h.store.Lookup(hash, time.Now())
 			if !ok {
 				return // the key was revoked or expired, or its environment is no longer served
 			}
-			if snap.Version <= sent {
-				continue
-			}
-			if _, err := fmt.Fprintf(w, "event: snapshot\nid: %d\ndata: %s\n\n", snap.Version, snap.Body); err != nil {
-				return
-			}
-			sent = snap.Version
+			err = sendIfNewer(snap)
 		}
-		if err := rc.Flush(); err != nil {
+		if err != nil {
 			return
 		}
 	}
+}
+
+// authenticate finds the snapshot for the request's SDK key.
+func (h *Handler) authenticate(r *http.Request) (sdkkeys.KeyHash, *snapshot.Snapshot, bool) {
+	hash, ok := keyHash(r)
+	if !ok {
+		return hash, nil, false
+	}
+	snap, ok := h.store.Lookup(hash, time.Now())
+	return hash, snap, ok
 }
 
 // keyHash reads the SDK key from "Authorization: Bearer <key>".

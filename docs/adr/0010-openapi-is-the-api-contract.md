@@ -4,6 +4,8 @@
 
 The spec is kept honest by the tests, not by code generation. The e2e test client checks every response against the spec. A route the spec doesn't document may only answer 404 or 405. A full test run fails if any documented operation was never exercised. Handlers stay hand-written.
 
+Event streams are the one exception to checking the body, because their bodies never end. For a `text/event-stream` response, the client checks that the operation documents that status with that content type. The stream tests check the events themselves, for example that each `snapshot` event's data equals the GET /sdk/v1/flags body.
+
 ## Considered Options
 
 - **Generating server code from the spec:** that ties the handlers to a generator's shape.

@@ -121,7 +121,6 @@ func (s *Store) ReloadEnvironments(ctx context.Context, ids []uuid.UUID) error {
 		}
 		built = append(built, snap)
 	}
-	defer s.wake(ids) // after the swap, so woken streams see the new state
 	s.swap(func(old, next *state) {
 		next.snapshots = make(map[uuid.UUID]*Snapshot, len(old.snapshots)+len(built))
 		for id, snap := range old.snapshots {
@@ -138,6 +137,7 @@ func (s *Store) ReloadEnvironments(ctx context.Context, ids []uuid.UUID) error {
 			next.snapshots[snap.EnvironmentID] = snap
 		}
 	})
+	s.wake(ids) // after the swap, so woken streams see the new state
 	return nil
 }
 

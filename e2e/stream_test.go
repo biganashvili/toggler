@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ type sseEvent struct {
 type stream struct {
 	resp   *http.Response
 	events chan sseEvent
+	done   <-chan struct{} // closed when the test ends
 }
 
 // openStream connects to srv's stream with key, sending Last-Event-ID if
@@ -44,7 +46,7 @@ func openStream(t *testing.T, srv *servertest.Server, key, lastEventID string) *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
-	s := &stream{resp: resp, events: make(chan sseEvent, 100)}
+	s := &stream{resp: resp, events: make(chan sseEvent, 100), done: ctx.Done()}
 	go s.read()
 	return s
 }
@@ -59,12 +61,14 @@ func (s *stream) read() {
 		value = strings.TrimPrefix(value, " ")
 		switch {
 		case line == "":
-			if ev != (sseEvent{}) {
-				s.events <- ev
+			if ev != (sseEvent{}) && !s.deliver(ev) {
+				return
 			}
 			ev = sseEvent{}
 		case field == "":
-			s.events <- sseEvent{Comment: value}
+			if !s.deliver(sseEvent{Comment: value}) {
+				return
+			}
 		case field == "event":
 			ev.Event = value
 		case field == "id":
@@ -74,6 +78,32 @@ func (s *stream) read() {
 				ev.Data += "\n"
 			}
 			ev.Data += value
+		}
+	}
+}
+
+// deliver hands ev to the test, or gives up once the test has ended.
+func (s *stream) deliver(ev sseEvent) bool {
+	select {
+	case s.events <- ev:
+		return true
+	case <-s.done:
+		return false
+	}
+}
+
+// closes fails the test unless the stream ends within limit.
+func (s *stream) closes(t *testing.T, limit time.Duration, why string) {
+	t.Helper()
+	timeout := time.After(limit)
+	for {
+		select {
+		case _, ok := <-s.events:
+			if !ok {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("the stream stayed open for %v after %s", limit, why)
 		}
 	}
 }
@@ -131,13 +161,11 @@ func snapshotValue(t *testing.T, ev sseEvent, flag string) (int, any) {
 	if err := json.Unmarshal([]byte(ev.Data), &body); err != nil {
 		t.Fatalf("snapshot data %q: %v", ev.Data, err)
 	}
-	if ev.ID != itoa(body.Version) {
+	if ev.ID != strconv.Itoa(body.Version) {
 		t.Errorf("event id %q, want the snapshot version %d", ev.ID, body.Version)
 	}
 	return body.Version, body.Flags[flag].Value
 }
-
-func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 func TestAStreamStartsWithTheFullSnapshot(t *testing.T) {
 	srv, c := adminSession(t, servertest.DefaultEnv(t))
@@ -145,6 +173,7 @@ func TestAStreamStartsWithTheFullSnapshot(t *testing.T) {
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": true})
 	polled := fetchFlags(t, srv, key, "")
 
+	start := time.Now()
 	s := openStream(t, srv, key, "")
 
 	for header, want := range map[string]string{
@@ -155,6 +184,9 @@ func TestAStreamStartsWithTheFullSnapshot(t *testing.T) {
 		}
 	}
 	ev := s.next(t, time.Second)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("connecting and receiving the first snapshot took %v; it must be flushed at once", elapsed)
+	}
 	if ev.Data != strings.TrimSpace(string(polled.Raw)) {
 		t.Errorf("snapshot event data differs from GET /sdk/v1/flags:\n%s\n%s", ev.Data, polled.Raw)
 	}
@@ -194,7 +226,10 @@ func TestAStreamSendsAHeartbeat(t *testing.T) {
 	deadline := time.After(time.Second)
 	for pings < 2 {
 		select {
-		case ev := <-s.events:
+		case ev, ok := <-s.events:
+			if !ok {
+				t.Fatalf("stream closed after %d pings", pings)
+			}
 			if ev.Comment == "ping" {
 				pings++
 			}
@@ -210,7 +245,11 @@ func TestReconnectingAtTheCurrentVersionSkipsTheInitialSnapshot(t *testing.T) {
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
 	first := openStream(t, srv, key, "").next(t, time.Second)
 
+	start := time.Now()
 	current := openStream(t, srv, key, first.ID)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("opening a resumed stream took %v; its headers must be flushed at once", elapsed)
+	}
 	current.quiet(t, 300*time.Millisecond)
 	wantStatus(t, setValue(t, srv, c, "new-checkout", "prod", true, 1), http.StatusOK)
 	if _, value := snapshotValue(t, current.next(t, time.Second), "new-checkout"); value != true {
@@ -236,17 +275,27 @@ func TestAStreamRejectsBadKeysAndEndsWhenItsKeyIsRevoked(t *testing.T) {
 	s := openStream(t, srv, key, "")
 	s.next(t, time.Second)
 	wantStatus(t, call(t, srv.URL, "DELETE", "/api/v1/projects/shop/environments/prod/sdk-keys/"+id, nil, c), http.StatusNoContent)
-	timeout := time.After(time.Second)
-	for {
-		select {
-		case _, ok := <-s.events:
-			if !ok {
-				return
-			}
-		case <-timeout:
-			t.Fatal("the stream stayed open for 1s after its key was revoked")
-		}
+
+	s.closes(t, time.Second, "its key was revoked")
+}
+
+func TestAStreamEndsWhenItsKeyExpiresEvenWithNoChanges(t *testing.T) {
+	env := servertest.DefaultEnv(t).With("SSE_HEARTBEAT_INTERVAL", "200ms")
+	srv, c := adminSession(t, env)
+	shopProdSDKKey(t, srv, c)
+	issued := mustCreate(t, srv, c, "/api/v1/projects/shop/environments/prod/sdk-keys", nil)
+	key, id := issued.Body["key"].(string), issued.Body["id"].(string)
+	// Setting an expiry arrives with key rotation (#11); until then, set it
+	// directly and let another key's creation reload the keys.
+	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
+		`UPDATE sdk_keys SET expires_at = now() + interval '700 milliseconds' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
 	}
+	mustCreate(t, srv, c, "/api/v1/projects/shop/environments/prod/sdk-keys", nil)
+	s := openStream(t, srv, key, "")
+	s.next(t, time.Second)
+
+	s.closes(t, 1500*time.Millisecond, "its key expired")
 }
 
 func TestAChangeThroughOneCopyReachesAStreamOnAnother(t *testing.T) {

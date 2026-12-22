@@ -34,12 +34,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.Serv
 
 // flags serves the environment's snapshot, or 304 if the caller has it.
 func (h *Handler) flags(w http.ResponseWriter, r *http.Request) {
-	hash, ok := keyHash(r)
-	if !ok {
-		h.unauthorized(w)
-		return
-	}
-	snap, ok := h.store.Lookup(hash, time.Now())
+	_, snap, ok := h.authenticate(r)
 	if !ok {
 		h.unauthorized(w)
 		return

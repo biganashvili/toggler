@@ -74,8 +74,11 @@ func (checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	pathItem, findErrs, pattern := paths.FindPath(req, contract.model, nil)
+	operation := req.Method + " " + pattern
+	documented := len(findErrs) == 0 && pattern != ""
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		return checkStream(req, resp)
+		return checkStream(req, resp, pathItem, documented, operation)
 	}
 	body, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -84,9 +87,6 @@ func (checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 
-	_, findErrs, pattern := paths.FindPath(req, contract.model, nil)
-	operation := req.Method + " " + pattern
-	documented := len(findErrs) == 0 && pattern != ""
 	if !documented {
 		// Only "no such endpoint" answers are allowed for undocumented routes.
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
@@ -95,9 +95,7 @@ func (checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("%s %s answered %d but is not in the OpenAPI spec", req.Method, req.URL.Path, resp.StatusCode)
 	}
 
-	contract.mu.Lock()
-	contract.exercised[operation] = true
-	contract.mu.Unlock()
+	markExercised(operation)
 
 	check := *resp
 	check.Body = io.NopCloser(bytes.NewReader(body))
@@ -110,28 +108,29 @@ func (checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // checkStream checks a server-sent events response without reading its
 // body, which never ends: the operation must document this status with a
-// text/event-stream response.
-func checkStream(req *http.Request, resp *http.Response) (*http.Response, error) {
-	pathItem, findErrs, pattern := paths.FindPath(req, contract.model, nil)
-	if len(findErrs) > 0 || pattern == "" {
-		_ = resp.Body.Close()
-		return nil, fmt.Errorf("%s %s streams events but is not in the OpenAPI spec", req.Method, req.URL.Path)
-	}
-	op := pathItem.GetOperations().GetOrZero(strings.ToLower(req.Method))
-	var documented bool
-	if op != nil && op.Responses != nil {
-		if r := op.Responses.Codes.GetOrZero(fmt.Sprint(resp.StatusCode)); r != nil && r.Content != nil {
-			documented = r.Content.GetOrZero("text/event-stream") != nil
+// text/event-stream response. Event contents are left to the tests.
+func checkStream(req *http.Request, resp *http.Response, pathItem *v3.PathItem, documented bool, operation string) (*http.Response, error) {
+	if documented {
+		documented = false
+		op := pathItem.GetOperations().GetOrZero(strings.ToLower(req.Method))
+		if op != nil && op.Responses != nil {
+			if r := op.Responses.Codes.GetOrZero(fmt.Sprint(resp.StatusCode)); r != nil && r.Content != nil {
+				documented = r.Content.GetOrZero("text/event-stream") != nil
+			}
 		}
 	}
 	if !documented {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("%s %s: a %d event stream is not in the OpenAPI spec", req.Method, req.URL.Path, resp.StatusCode)
 	}
-	contract.mu.Lock()
-	contract.exercised[req.Method+" "+pattern] = true
-	contract.mu.Unlock()
+	markExercised(operation)
 	return resp, nil
+}
+
+func markExercised(operation string) {
+	contract.mu.Lock()
+	defer contract.mu.Unlock()
+	contract.exercised[operation] = true
 }
 
 // unexercised lists documented operations no test called through Client.
