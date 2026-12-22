@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"testing"
+
+	"github.com/biganashvili/toggler/internal/servertest"
 )
 
 // response is a finished HTTP exchange with its JSON body decoded.
@@ -38,7 +40,7 @@ func call(t *testing.T, base, method, path string, body any, cookie *http.Cookie
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := servertest.Client().Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

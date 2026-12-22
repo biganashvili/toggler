@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -31,12 +32,7 @@ const (
 const setupLockKey int64 = 0x746f67676c6502
 
 // ErrAlreadySetUp means the install already has users.
-var ErrAlreadySetUp = errors.New("setup has already been completed")
-
-// InvalidInputError describes input the caller must correct.
-type InvalidInputError struct{ Field, Problem string }
-
-func (e *InvalidInputError) Error() string { return e.Field + " " + e.Problem }
+var ErrAlreadySetUp = apperr.Conflict("setup has already been completed")
 
 // User is an account in a tenant.
 type User struct {
@@ -124,7 +120,7 @@ func validEmail(email string) (string, error) {
 	email = CanonicalEmail(email)
 	addr, err := mail.ParseAddress(email)
 	if err != nil || addr.Address != email {
-		return "", &InvalidInputError{"email", "must be a valid email address"}
+		return "", apperr.Invalid("email", "must be a valid email address")
 	}
 	return email, nil
 }
@@ -132,7 +128,7 @@ func validEmail(email string) (string, error) {
 func validatePassword(password string) error {
 	n := len([]rune(password))
 	if n < minPasswordLen || n > maxPasswordLen {
-		return &InvalidInputError{"password", fmt.Sprintf("must be %d to %d characters long", minPasswordLen, maxPasswordLen)}
+		return apperr.Invalid("password", fmt.Sprintf("must be %d to %d characters long", minPasswordLen, maxPasswordLen))
 	}
 	return nil
 }

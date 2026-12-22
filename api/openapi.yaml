@@ -1,0 +1,553 @@
+openapi: 3.1.0
+info:
+  title: Toggler
+  version: 0.1.0
+  summary: The simplest self-hosted feature flag service.
+  description: |
+    The admin REST API (`/api/v1`) and the SDK endpoints (`/sdk/v1`).
+
+    Every error is an RFC 9457 problem (`application/problem+json`). Any
+    operation may also answer 429 (rate limited, with `Retry-After`), 500, or
+    503 while the server is starting up; those come under `default`.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+
+servers:
+  - url: /
+
+tags:
+  - name: health
+  - name: auth
+  - name: projects
+  - name: sdk-keys
+  - name: sdk
+
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: healthz
+      summary: The process is running.
+      responses:
+        "200":
+          description: Running.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /api/v1/setup:
+    post:
+      tags: [auth]
+      operationId: setup
+      summary: Create the first admin.
+      description: Only works while the install has no users.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Credentials"
+      responses:
+        "201":
+          description: The first admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Start a session.
+      description: >
+        Sets the `toggler_session` cookie (HttpOnly, SameSite=Lax, and Secure
+        unless PUBLIC_URL is plain http on a host other than localhost).
+        Limited per IP and per account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Credentials"
+      responses:
+        "200":
+          description: Logged in.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the session, if any.
+      responses:
+        "204":
+          description: Logged out; the cookie is cleared.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/me:
+    get:
+      tags: [auth]
+      operationId: me
+      summary: The logged-in user.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects:
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Create a project.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewProject"
+      responses:
+        "201":
+          description: The project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects/{project}/environments:
+    parameters:
+      - $ref: "#/components/parameters/project"
+    post:
+      tags: [projects]
+      operationId: createEnvironment
+      summary: Add an environment to a project.
+      description: >
+        The environment goes after the existing ones. Every flag gets the
+        value it has in the project's first environment.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewEnvironment"
+      responses:
+        "201":
+          description: The environment.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Environment"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects/{project}/flags:
+    parameters:
+      - $ref: "#/components/parameters/project"
+    post:
+      tags: [projects]
+      operationId: createFlag
+      summary: Create a flag.
+      description: >
+        The initial value is written to every environment of the project,
+        including protected ones, without approval. Only boolean flags are
+        accepted so far.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewFlag"
+      responses:
+        "201":
+          description: The flag.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Flag"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects/{project}/environments/{env}/sdk-keys:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - $ref: "#/components/parameters/env"
+    post:
+      tags: [sdk-keys]
+      operationId: createSDKKey
+      summary: Issue an SDK key for an environment (admin only).
+      description: The plain key is in this response only; just its SHA-256 is stored.
+      security:
+        - session: []
+      responses:
+        "201":
+          description: The new key.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedSDKKey"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects/{project}/environments/{env}/sdk-keys/{id}:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - $ref: "#/components/parameters/env"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [sdk-keys]
+      operationId: revokeSDKKey
+      summary: Revoke an SDK key at once (admin only).
+      security:
+        - session: []
+      responses:
+        "204":
+          description: Revoked.
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /sdk/v1/flags:
+    get:
+      tags: [sdk]
+      operationId: getFlags
+      summary: Every flag the SDK key's environment serves.
+      description: Served from memory. Send the last ETag in If-None-Match to get 304 when nothing changed.
+      security:
+        - sdkKey: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The environment's snapshot.
+          headers:
+            ETag:
+              required: true
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                const: no-cache
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlagSnapshot"
+        "304":
+          description: Unchanged since the ETag sent.
+          headers:
+            ETag:
+              required: true
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: toggler_session
+    sdkKey:
+      type: http
+      scheme: bearer
+      description: An environment's SDK key.
+
+  parameters:
+    project:
+      name: project
+      in: path
+      required: true
+      description: The project key.
+      schema:
+        type: string
+    env:
+      name: env
+      in: path
+      required: true
+      description: The environment key.
+      schema:
+        type: string
+
+  responses:
+    Problem:
+      description: An RFC 9457 problem.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+
+    Credentials:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+          maxLength: 256
+
+    Tenant:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    User:
+      type: object
+      required: [id, email, role, created_at, tenant]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        role:
+          type: string
+          enum: [admin, member]
+        created_at:
+          type: string
+          format: date-time
+        tenant:
+          $ref: "#/components/schemas/Tenant"
+
+    NewProject:
+      type: object
+      required: [key]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,39}$"
+        name:
+          type: string
+          description: Defaults to the key.
+
+    Project:
+      type: object
+      required: [id, key, name, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        key:
+          type: string
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    NewEnvironment:
+      type: object
+      required: [key]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,39}$"
+        name:
+          type: string
+          description: Defaults to the key.
+
+    Environment:
+      type: object
+      required: [id, key, name, sort_order, version, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        key:
+          type: string
+        name:
+          type: string
+        sort_order:
+          type: integer
+        version:
+          type: integer
+          format: int64
+          description: The snapshot version; bumped by every change to what the environment serves.
+        created_at:
+          type: string
+          format: date-time
+
+    FlagType:
+      type: string
+      enum: [boolean, string, number, object]
+
+    NewFlag:
+      type: object
+      required: [key, type, value]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$"
+          description: Can't be changed later.
+        name:
+          type: string
+          description: Defaults to the key.
+        description:
+          type: string
+        type:
+          $ref: "#/components/schemas/FlagType"
+        value:
+          description: The initial value for every environment; must match the type.
+
+    Flag:
+      type: object
+      required: [id, key, name, description, type, values, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        key:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        type:
+          $ref: "#/components/schemas/FlagType"
+        values:
+          type: object
+          description: The value in each environment, by environment key.
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+
+    CreatedSDKKey:
+      type: object
+      required: [id, prefix, key, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        prefix:
+          type: string
+          description: The start of the key, safe to display.
+        key:
+          type: string
+          description: The plain key. Shown only in this response.
+        created_at:
+          type: string
+          format: date-time
+
+    FlagSnapshot:
+      type: object
+      required: [environment, version, flags]
+      properties:
+        environment:
+          type: string
+          description: The environment key.
+        version:
+          type: integer
+          format: int64
+        flags:
+          type: object
+          additionalProperties:
+            type: object
+            required: [type, value]
+            properties:
+              type:
+                $ref: "#/components/schemas/FlagType"
+              value:
+                description: The flag's value in this environment.

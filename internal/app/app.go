@@ -15,8 +15,13 @@ import (
 	"github.com/biganashvili/toggler/internal/api"
 	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/config"
+	"github.com/biganashvili/toggler/internal/flags"
 	"github.com/biganashvili/toggler/internal/migrate"
+	"github.com/biganashvili/toggler/internal/sdk"
+	"github.com/biganashvili/toggler/internal/sdkkeys"
+	"github.com/biganashvili/toggler/internal/snapshot"
 	"github.com/biganashvili/toggler/internal/tenants"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -98,7 +103,7 @@ func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool
 	for {
 		h, err := startup(ctx, cfg, pool, logger)
 		if err == nil {
-			rt.api.Store(h)
+			rt.handlers.Store(h)
 			logger.Info("started")
 			return
 		}
@@ -115,9 +120,15 @@ func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool
 	}
 }
 
+// handlers are the parts of the server that need startup to have finished.
+type handlers struct {
+	api http.Handler // /api/v1
+	sdk http.Handler // /sdk/v1
+}
+
 // startup does the work that must finish before the server is fully started,
-// and returns the /api/v1 handler.
-func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (*api.Handler, error) {
+// and returns the handlers that depend on it.
+func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (*handlers, error) {
 	if cfg.AutoMigrate {
 		if err := migrate.Run(ctx, pool, logger); err != nil {
 			return nil, err
@@ -129,13 +140,39 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	if err != nil {
 		return nil, err
 	}
-	return api.New(auth.NewService(pool, tenant, cfg.SessionTTL), logger, cfg.SecureCookies()), nil
+	store := snapshot.NewStore(pool)
+	if err := store.Load(ctx); err != nil {
+		return nil, err
+	}
+	// After a change on this copy, reload what it affects before answering.
+	// If the reload fails the change is still committed; the next reload
+	// picks it up.
+	envChanged := func(ctx context.Context, ids []uuid.UUID) {
+		if err := store.ReloadEnvironments(ctx, ids); err != nil {
+			logger.Error("reloading snapshots failed", "environments", ids, "err", err)
+		}
+	}
+	keysChanged := func(ctx context.Context) {
+		if err := store.ReloadKeys(ctx); err != nil {
+			logger.Error("reloading SDK keys failed", "err", err)
+		}
+	}
+	svc := api.Services{
+		Auth:    auth.NewService(pool, tenant, cfg.SessionTTL),
+		Flags:   flags.NewService(pool, tenant, envChanged),
+		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
+	}
+	return &handlers{
+		api: api.New(svc, logger, cfg.SecureCookies()),
+		sdk: sdk.New(store, api.WriteProblem),
+	}, nil
 }
 
-// routes serves /healthz at once, and /api/v1 once startup has finished.
+// routes serves /healthz at once, and /api/v1 and /sdk/v1 once startup has
+// finished (503 until then).
 type routes struct {
-	mux *http.ServeMux
-	api atomic.Pointer[api.Handler]
+	mux      *http.ServeMux
+	handlers atomic.Pointer[handlers]
 }
 
 func newRoutes(logger *slog.Logger) *routes {
@@ -144,15 +181,19 @@ func newRoutes(logger *slog.Logger) *routes {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	rt.mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
-		h := rt.api.Load()
-		if h == nil {
-			w.Header().Set("Retry-After", "1")
-			api.WriteProblem(w, http.StatusServiceUnavailable, "the server is starting up")
-			return
+	afterStartup := func(pick func(*handlers) http.Handler) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			h := rt.handlers.Load()
+			if h == nil {
+				w.Header().Set("Retry-After", "1")
+				api.WriteProblem(w, http.StatusServiceUnavailable, "the server is starting up")
+				return
+			}
+			pick(h).ServeHTTP(w, r)
 		}
-		h.ServeHTTP(w, r)
-	})
+	}
+	rt.mux.HandleFunc("/api/v1/", afterStartup(func(h *handlers) http.Handler { return h.api }))
+	rt.mux.HandleFunc("/sdk/v1/", afterStartup(func(h *handlers) http.Handler { return h.sdk }))
 	return rt
 }
 
