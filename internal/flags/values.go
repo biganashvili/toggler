@@ -1,0 +1,87 @@
+package flags
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Value is a flag's value in one environment.
+type Value struct {
+	Flag        string          `json:"flag"`
+	Environment string          `json:"environment"`
+	Type        Type            `json:"type"`
+	Value       json.RawMessage `json:"value"`
+	Revision    int64           `json:"revision"` // bumped by every change (SPEC §2)
+	UpdatedAt   time.Time       `json:"updated_at"`
+}
+
+// SetValue changes a flag's value in one environment. expectedRevision must
+// be the revision the caller last saw; if the value changed since, nothing
+// changes and the error is a conflict carrying the current value.
+func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flagKey, envKey string,
+	raw json.RawMessage, expectedRevision int64) (Value, error) {
+	var (
+		v         = Value{Flag: flagKey, Environment: envKey}
+		flagID    uuid.UUID
+		envID     uuid.UUID
+		projectID uuid.UUID
+	)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			`SELECT p.id, f.id, f.type, e.id, v.value, v.revision, v.updated_at
+			   FROM projects p
+			   JOIN flags f        ON f.project_id = p.id
+			   JOIN environments e ON e.project_id = p.id
+			   JOIN flag_values v  ON v.flag_id = f.id AND v.environment_id = e.id
+			  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL
+			    AND f.key = $3 AND f.archived_at IS NULL AND e.key = $4
+			    FOR UPDATE OF v`,
+			s.tenant.ID, projectKey, flagKey, envKey).
+			Scan(&projectID, &flagID, &v.Type, &envID, &v.Value, &v.Revision, &v.UpdatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.NotFound(fmt.Sprintf("flag %q in environment %q of project %q", flagKey, envKey, projectKey))
+		}
+		if err != nil {
+			return err
+		}
+		if v.Revision != expectedRevision {
+			return &apperr.ConflictError{
+				Msg:        fmt.Sprintf("the value changed since revision %d; it is now at revision %d", expectedRevision, v.Revision),
+				Extensions: map[string]any{"current": v},
+			}
+		}
+		value, err := v.Type.normalize(raw)
+		if err != nil {
+			return err
+		}
+		before := v.Value
+		err = tx.QueryRow(ctx,
+			`UPDATE flag_values SET value = $3, revision = revision + 1, updated_at = now(), updated_by_user_id = $4
+			  WHERE flag_id = $1 AND environment_id = $2
+			 RETURNING value, revision, updated_at`,
+			flagID, envID, value, by.UserID).Scan(&v.Value, &v.Revision, &v.UpdatedAt)
+		if err != nil {
+			return err
+		}
+		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "flag.value.updated", TargetType: "flag", TargetID: flagID,
+			ProjectID: &projectID, EnvironmentID: &envID, Before: before, After: v.Value,
+		}); err != nil {
+			return err
+		}
+		return servingChanged(ctx, tx, []uuid.UUID{envID}, true)
+	})
+	if err != nil {
+		return Value{}, wrap("setting flag value", err)
+	}
+	s.changed(ctx, []uuid.UUID{envID})
+	return v, nil
+}

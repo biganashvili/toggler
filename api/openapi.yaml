@@ -194,8 +194,8 @@ paths:
       summary: Create a flag.
       description: >
         The initial value is written to every environment of the project,
-        including protected ones, without approval. Only boolean flags are
-        accepted so far.
+        including protected ones, without approval. The value must match the
+        type; null is never a valid value.
       security:
         - session: []
       requestBody:
@@ -215,6 +215,53 @@ paths:
           $ref: "#/components/responses/Problem"
         "409":
           $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects/{project}/flags/{flag}/values/{env}:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - name: flag
+        in: path
+        required: true
+        description: The flag key.
+        schema:
+          type: string
+      - $ref: "#/components/parameters/env"
+    put:
+      tags: [projects]
+      operationId: setFlagValue
+      summary: Change a flag's value in one environment.
+      description: >
+        Send the revision you last saw as expected_revision. If the value has
+        changed since, nothing changes and the 409 problem carries the current
+        value and revision. Every change bumps the environment's version and
+        is recorded in the audit log.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetFlagValue"
+      responses:
+        "200":
+          description: The new value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlagValue"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          description: The value changed since expected_revision.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/RevisionConflict"
         "422":
           $ref: "#/components/responses/Problem"
         default:
@@ -513,6 +560,47 @@ components:
         created_at:
           type: string
           format: date-time
+
+    SetFlagValue:
+      type: object
+      required: [value, expected_revision]
+      additionalProperties: false
+      properties:
+        value:
+          description: The new value; must match the flag's type.
+        expected_revision:
+          type: integer
+          format: int64
+          description: The revision the caller last saw.
+
+    FlagValue:
+      type: object
+      required: [flag, environment, type, value, revision, updated_at]
+      properties:
+        flag:
+          type: string
+        environment:
+          type: string
+        type:
+          $ref: "#/components/schemas/FlagType"
+        value:
+          description: The value in this environment.
+        revision:
+          type: integer
+          format: int64
+          description: Bumped by every change to this value.
+        updated_at:
+          type: string
+          format: date-time
+
+    RevisionConflict:
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          required: [current]
+          properties:
+            current:
+              $ref: "#/components/schemas/FlagValue"
 
     CreatedSDKKey:
       type: object

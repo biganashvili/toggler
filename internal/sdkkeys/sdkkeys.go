@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -54,7 +55,7 @@ func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc) *
 }
 
 // Create issues a new key for an environment.
-func (s *Service) Create(ctx context.Context, projectKey, envKey string) (IssuedKey, error) {
+func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey string) (IssuedKey, error) {
 	envID, err := s.environmentID(ctx, projectKey, envKey)
 	if err != nil {
 		return IssuedKey{}, err
@@ -66,9 +67,18 @@ func (s *Service) Create(ctx context.Context, projectKey, envKey string) (Issued
 	key := keyPrefix + base64.RawURLEncoding.EncodeToString(secret)
 	c := IssuedKey{ID: uuid.Must(uuid.NewV7()), Prefix: key[:displayLen], Key: key}
 	h := Hash(key)
-	err = s.pool.QueryRow(ctx,
-		`INSERT INTO sdk_keys (id, environment_id, prefix, key_hash) VALUES ($1, $2, $3, $4) RETURNING created_at`,
-		c.ID, envID, c.Prefix, h[:]).Scan(&c.CreatedAt)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			`INSERT INTO sdk_keys (id, environment_id, prefix, key_hash) VALUES ($1, $2, $3, $4) RETURNING created_at`,
+			c.ID, envID, c.Prefix, h[:]).Scan(&c.CreatedAt)
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "sdk_key.created", TargetType: "sdk_key", TargetID: c.ID, EnvironmentID: &envID,
+			After: map[string]any{"prefix": c.Prefix},
+		})
+	})
 	if err != nil {
 		return IssuedKey{}, fmt.Errorf("creating SDK key: %w", err)
 	}
@@ -77,18 +87,32 @@ func (s *Service) Create(ctx context.Context, projectKey, envKey string) (Issued
 }
 
 // Revoke makes a key stop working at once.
-func (s *Service) Revoke(ctx context.Context, projectKey, envKey string, id uuid.UUID) error {
+func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey string, id uuid.UUID) error {
 	envID, err := s.environmentID(ctx, projectKey, envKey)
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE sdk_keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1 AND environment_id = $2`, id, envID)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var prefix string
+		err := tx.QueryRow(ctx,
+			`UPDATE sdk_keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1 AND environment_id = $2
+			 RETURNING prefix`, id, envID).Scan(&prefix)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.NotFound("SDK key")
+		}
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "sdk_key.revoked", TargetType: "sdk_key", TargetID: id, EnvironmentID: &envID,
+			Before: map[string]any{"prefix": prefix},
+		})
+	})
+	if errors.Is(err, apperr.ErrNotFound) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("revoking SDK key: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return apperr.NotFound("SDK key")
 	}
 	s.changed(ctx)
 	return nil

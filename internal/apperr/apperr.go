@@ -22,8 +22,12 @@ func (e *InvalidError) Error() string { return e.Field + " " + e.Problem }
 func Invalid(field, problem string) error { return &InvalidError{Field: field, Problem: problem} }
 
 // ConflictError means the request clashes with the current state, e.g. a key
-// that is already taken.
-type ConflictError struct{ Msg string }
+// that is already taken. Extensions are extra members for the problem
+// response, such as the current state the caller should start from.
+type ConflictError struct {
+	Msg        string
+	Extensions map[string]any
+}
 
 func (e *ConflictError) Error() string { return e.Msg }
 
