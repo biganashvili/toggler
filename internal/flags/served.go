@@ -3,6 +3,7 @@ package flags
 import (
 	"context"
 
+	"github.com/biganashvili/toggler/internal/notify"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -18,14 +19,11 @@ func bumpAndNotify(ctx context.Context, tx pgx.Tx, envIDs []uuid.UUID) error {
 		`UPDATE environments SET version = version + 1 WHERE id = ANY($1)`, envIDs); err != nil {
 		return err
 	}
-	return notify(ctx, tx, envIDs)
+	return notify.EnvironmentsChanged(ctx, tx, envIDs)
 }
 
-// notify sends "<env_id>:<version>" for each environment. A new environment
-// is notified at its first version, 1, without a bump: there is no older
-// snapshot of it for the version to supersede.
-func notify(ctx context.Context, tx pgx.Tx, envIDs []uuid.UUID) error {
-	_, err := tx.Exec(ctx,
-		`SELECT pg_notify('env_changed', id::text || ':' || version) FROM environments WHERE id = ANY($1)`, envIDs)
-	return err
+// notifyNew announces new environments at their first version, 1, without a
+// bump: there is no older snapshot of them for the version to supersede.
+func notifyNew(ctx context.Context, tx pgx.Tx, envIDs []uuid.UUID) error {
+	return notify.EnvironmentsChanged(ctx, tx, envIDs)
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/biganashvili/toggler/internal/notify"
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -74,11 +75,14 @@ func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey
 		if err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "sdk_key.created", TargetType: "sdk_key", TargetID: c.ID,
 			ProjectID: &projectID, EnvironmentID: &envID,
 			After: map[string]any{"prefix": c.Prefix},
-		})
+		}); err != nil {
+			return err
+		}
+		return notify.KeysChangedNow(ctx, tx)
 	})
 	if err != nil {
 		return IssuedKey{}, wrap("creating SDK key", err)
@@ -107,10 +111,13 @@ func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey
 		if err != nil || !now {
 			return err // revoking again is a no-op, and not audited again
 		}
-		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "sdk_key.revoked", TargetType: "sdk_key", TargetID: id,
 			ProjectID: &projectID, EnvironmentID: &envID, Before: map[string]any{"prefix": prefix},
-		})
+		}); err != nil {
+			return err
+		}
+		return notify.KeysChangedNow(ctx, tx)
 	})
 	if err != nil {
 		return wrap("revoking SDK key", err)

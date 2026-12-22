@@ -10,3 +10,7 @@ Every change that affects what an environment serves runs in one transaction. Th
 ## Consequences
 
 NOTIFY doesn't guarantee delivery, so the version check is required, not an optimisation. Ticket #8 builds both.
+
+SDK keys carry no version, so a key change notifies a second channel, `sdk_keys_changed`, with no payload. Each copy then rereads every key, and the version check rereads them too. A revoked key therefore stops working on every copy within about a second, not after the next check.
+
+A copy whose reload fails after a notification drops its listening connection. Reconnecting runs a full version check within moments, so the copy doesn't serve stale flags until the next interval.

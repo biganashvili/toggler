@@ -8,5 +8,6 @@ A flag service's risky behaviour lives where the pieces meet: transactions, advi
 
 - **Local setup:** running the tests needs a Postgres where the test user can create databases. CI provides one as a service.
 - **Speed:** each test starts a process, about 0.1–0.5s. The suite stays fast because the server starts quickly.
+- **Faults:** to test recovery from faults outside the server, such as a lost notification or a dropped connection, tests may also act on Postgres directly. For example, they change data without notifying, or end the server's listening connection. They still observe the result only through the server.
 - **Races:** races inside a single process, such as concurrent snapshot reloads, can't be triggered reliably from outside. They are handled by design and covered by review, not by tests.
 - **Proving tests can fail:** a test that can't fail is worthless. Its value is checked by breaking the behaviour it covers on purpose, for example removing the migration lock.
