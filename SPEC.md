@@ -235,7 +235,7 @@ Every provider implements the OpenFeature provider interface and **must** pass t
 | `staleAfter` | 5m: how long without a successful fetch before `PROVIDER_STALE` (§7.2.5) |
 
 ### 7.2 Behavior
-1. **Init:** load the bootstrap if given, which makes the provider READY immediately, then start fetching. Without a bootstrap, READY comes on the first successful snapshot. `initialize()` never fails because the network is down; it resolves with the provider still NOT_READY and keeps retrying in the background (OpenFeature `PROVIDER_ERROR` event, then `PROVIDER_READY` once it gets a snapshot).
+1. **Init:** load the bootstrap if given, which makes the provider READY immediately, then start fetching. Without a bootstrap, READY comes on the first successful snapshot. A network outage never stops the app from starting. `initialize()` returns at once and reports the failure the OpenFeature way: the provider is in `ERROR` with a `PROVIDER_ERROR` event, evaluations return `PROVIDER_NOT_READY`, and it keeps retrying in the background until its first snapshot brings `PROVIDER_READY`. Apps should register the provider without waiting on it, or treat a failed wait as non-fatal.
 2. **Evaluation is always in-process**, from the current snapshot, with no I/O:
    - found and the type matches → value, reason `STATIC`
    - found and the type doesn't match → code default, `TYPE_MISMATCH`

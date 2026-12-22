@@ -1,12 +1,13 @@
 name: cold-start-no-server
 covers: cold-start
 description: >
-  With no server, initialize() still resolves, NOT_READY. Evaluations
-  return the code default with PROVIDER_NOT_READY. Once the server appears,
-  the provider becomes READY by itself.
+  With no server, initialize() returns at once and reports the failure:
+  ERROR, with a PROVIDER_ERROR event. Evaluations return the code default
+  with PROVIDER_NOT_READY. Once the server appears, the provider becomes
+  READY by itself.
 steps:
   - server: {sdk: down}
-  - init: {options: {mode: polling, pollInterval: 5s}, expect_status: NOT_READY}
+  - init: {options: {mode: polling, pollInterval: 5s}, expect_status: ERROR}
   - evaluate: {flag: new-checkout, type: boolean, default: false, value: false, reason: ERROR, error_code: PROVIDER_NOT_READY}
   - expect: {events: {PROVIDER_ERROR: {min: 1}, PROVIDER_READY: 0}}
   - server: {sdk: up, flags: {new-checkout: {type: boolean, value: true}}}
