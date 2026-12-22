@@ -83,6 +83,11 @@ func (s *Service) setArchived(ctx context.Context, by audit.Actor, projectKey, f
 		if envIDs, err = pgx.CollectRows(rows, pgx.RowTo[uuid.UUID]); err != nil {
 			return err
 		}
+		// A value request made before archiving or restoring is out of
+		// date either way (PLAN A4); it must not apply after a restore.
+		if err := s.markStale(ctx, tx, by, `cr.flag_id = $3`, ref.flagID); err != nil {
+			return err
+		}
 		return bumpAndNotify(ctx, tx, envIDs)
 	})
 	if err != nil {

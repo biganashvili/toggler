@@ -210,10 +210,14 @@ func TestTheFinalApprovalRechecksTheBaseRevision(t *testing.T) {
 	env := servertest.DefaultEnv(t)
 	srv, admin, member, key := protectedShop(t, env, 1)
 	cr := requestChange(t, srv, member, true, 1)
-	// The value changes behind the request's back, as an emergency override
-	// (#25) would: here, directly in the database.
+	// A fault: the value moves on without the request being marked stale,
+	// which the final approval must catch. Nothing in the API can do this
+	// (an emergency override, #25, marks requests stale too), so it is
+	// injected in the database.
 	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
-		`UPDATE flag_values SET value = 'false', revision = revision + 1`); err != nil {
+		`UPDATE flag_values SET revision = revision + 1
+		  WHERE flag_id = (SELECT id FROM flags WHERE key = 'new-checkout')
+		    AND environment_id = (SELECT id FROM environments WHERE key = 'prod')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -306,5 +310,52 @@ func TestAnExpiredRequestCannotBeApproved(t *testing.T) {
 	wantProblem(t, crAction(t, srv, admin, cr, "approve"), http.StatusConflict)
 	if v := servedFlags(t, srv, key)["new-checkout"].Value; v != false {
 		t.Errorf("served %v, want false: an expired request must not apply", v)
+	}
+}
+
+func TestArchivingAProjectMakesItsPendingRequestsStale(t *testing.T) {
+	srv, admin, member, _ := protectedShop(t, servertest.DefaultEnv(t), 1)
+	cr := requestChange(t, srv, member, true, 1)
+
+	wantStatus(t, call(t, srv.URL, "POST", "/api/v1/projects/shop/archive", nil, admin), http.StatusNoContent)
+
+	got := call(t, srv.URL, "GET", "/api/v1/change-requests/"+cr.Body["id"].(string), nil, admin)
+	if got.Body["status"] != "stale" {
+		t.Errorf("request in an archived project = %s, want stale", got.Raw)
+	}
+	wantProblem(t, crAction(t, srv, admin, cr, "approve"), http.StatusConflict)
+	wantProblem(t, crAction(t, srv, member, cr, "cancel"), http.StatusConflict)
+}
+
+func TestEveryReviewAndStatusChangeIsAudited(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, admin, member, _ := protectedShop(t, env, 2)
+	_, third := newUser(t, srv, admin, "eve@example.com", "member")
+	applied := requestChange(t, srv, member, true, 1)
+	requestChange(t, srv, admin, true, 1) // overtaken when the first applies
+	rejected := requestChange(t, srv, admin, true, 1)
+	wantStatus(t, call(t, srv.URL, "POST", "/api/v1/change-requests/"+rejected.Body["id"].(string)+"/reject",
+		map[string]any{"comment": "not now"}, member), http.StatusOK)
+
+	wantStatus(t, crAction(t, srv, admin, applied, "approve"), http.StatusOK)
+	wantStatus(t, crAction(t, srv, third, applied, "approve"), http.StatusOK)
+
+	db := env["DATABASE_URL"]
+	if rows := auditRows(t, db, "change_request.approved"); len(rows) != 2 {
+		t.Errorf("change_request.approved rows = %d, want one per approval", len(rows))
+	}
+	if rows := auditRows(t, db, "change_request.rejected"); len(rows) != 1 || string(rows[0].After) != `{"comment": "not now"}` {
+		t.Errorf("change_request.rejected = %+v, want one with the comment", rows)
+	}
+	if rows := auditRows(t, db, "change_request.stale"); len(rows) != 1 || rows[0].ActorDisplay != "eve@example.com" {
+		t.Errorf("change_request.stale = %+v, want one, for the overtaken request, by the final approver", rows)
+	}
+	var unscoped int
+	if err := servertest.Connect(t, db).QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_events WHERE target_type = 'change_request' AND project_id IS NULL`).Scan(&unscoped); err != nil {
+		t.Fatal(err)
+	}
+	if unscoped != 0 {
+		t.Errorf("%d change request audit events have no project, so a project's log would miss them", unscoped)
 	}
 }

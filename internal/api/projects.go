@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
+	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/auth"
-
 	"github.com/biganashvili/toggler/internal/flags"
 )
 
@@ -92,7 +92,7 @@ func (h *Handler) editEnvironment(w http.ResponseWriter, r *http.Request) {
 	// Members may rename and reorder; protection settings are admin only
 	// (SPEC §5 Permissions).
 	if edit.ChangesProtection() && currentUser(r).Role != auth.RoleAdmin {
-		WriteProblem(w, http.StatusForbidden, "only admins can change protection settings")
+		h.fail(w, r, apperr.Forbidden("only admins can change protection settings"))
 		return
 	}
 	e, err := h.flags.EditEnvironment(r.Context(), actor(r), r.PathValue("project"), r.PathValue("env"), edit)

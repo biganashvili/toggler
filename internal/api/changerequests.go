@@ -5,11 +5,10 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/flags"
+	"github.com/google/uuid"
 )
 
 func (h *Handler) listChangeRequests(w http.ResponseWriter, r *http.Request) {

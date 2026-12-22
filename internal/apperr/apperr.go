@@ -58,7 +58,9 @@ func BadRequest(format string, args ...any) error {
 var ErrForbidden = errors.New("forbidden")
 
 // Forbidden reports why the caller may not do this.
-func Forbidden(why string) error { return fmt.Errorf("%s: %w", why, ErrForbidden) }
+func Forbidden(format string, args ...any) error {
+	return fmt.Errorf("%s: %w", fmt.Sprintf(format, args...), ErrForbidden)
+}
 
 // Wrap adds context to an unexpected error, leaving nil and this package's
 // kinds as they are so the API can map them.

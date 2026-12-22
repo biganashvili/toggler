@@ -256,6 +256,9 @@ func (s *Service) ArchiveProject(ctx context.Context, by audit.Actor, key string
 		if envIDs, err = pgx.CollectRows(rows, pgx.RowTo[uuid.UUID]); err != nil {
 			return err
 		}
+		if err := s.markStale(ctx, tx, by, `f.project_id = $3`, projectID); err != nil {
+			return err
+		}
 		return bumpAndNotify(ctx, tx, envIDs)
 	})
 	if err != nil {
