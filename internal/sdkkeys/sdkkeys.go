@@ -74,11 +74,14 @@ func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey
 		if err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "sdk_key.created", TargetType: "sdk_key", TargetID: c.ID,
 			ProjectID: &projectID, EnvironmentID: &envID,
 			After: map[string]any{"prefix": c.Prefix},
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyKeysChanged(ctx, tx)
 	})
 	if err != nil {
 		return IssuedKey{}, wrap("creating SDK key", err)
@@ -107,16 +110,29 @@ func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey
 		if err != nil || !now {
 			return err // revoking again is a no-op, and not audited again
 		}
-		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "sdk_key.revoked", TargetType: "sdk_key", TargetID: id,
 			ProjectID: &projectID, EnvironmentID: &envID, Before: map[string]any{"prefix": prefix},
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyKeysChanged(ctx, tx)
 	})
 	if err != nil {
 		return wrap("revoking SDK key", err)
 	}
 	s.changed(ctx)
 	return nil
+}
+
+// KeysChangedChannel is notified, in the same transaction, whenever the set
+// of valid SDK keys changes. Keys carry no version, so every server copy
+// rereads them all (and again at each version check).
+const KeysChangedChannel = "sdk_keys_changed"
+
+func notifyKeysChanged(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT pg_notify($1, '')`, KeysChangedChannel)
+	return err
 }
 
 // environment finds an environment of this tenant and its project.

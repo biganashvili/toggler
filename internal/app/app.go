@@ -17,6 +17,7 @@ import (
 	"github.com/biganashvili/toggler/internal/config"
 	"github.com/biganashvili/toggler/internal/flags"
 	"github.com/biganashvili/toggler/internal/migrate"
+	"github.com/biganashvili/toggler/internal/propagate"
 	"github.com/biganashvili/toggler/internal/sdk"
 	"github.com/biganashvili/toggler/internal/sdkkeys"
 	"github.com/biganashvili/toggler/internal/snapshot"
@@ -103,6 +104,7 @@ func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool
 	for {
 		h, err := startup(ctx, cfg, pool, logger)
 		if err == nil {
+			go h.changes.Run(ctx)
 			rt.handlers.Store(h)
 			logger.Info("started")
 			return
@@ -122,8 +124,9 @@ func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool
 
 // handlers are the parts of the server that need startup to have finished.
 type handlers struct {
-	api http.Handler // /api/v1
-	sdk http.Handler // /sdk/v1
+	api     http.Handler // /api/v1
+	sdk     http.Handler // /sdk/v1
+	changes *propagate.Listener
 }
 
 // startup does the work that must finish before the server is fully started,
@@ -163,13 +166,15 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
 	}
 	return &handlers{
-		api: api.New(svc, logger, cfg.SecureCookies()),
-		sdk: sdk.New(store, api.WriteProblem),
+		api:     api.New(svc, logger, cfg.SecureCookies()),
+		sdk:     sdk.New(store, api.WriteProblem),
+		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval),
 	}, nil
 }
 
 // routes serves /healthz at once, and /api/v1 and /sdk/v1 once startup has
-// finished (503 until then).
+// finished (503 until then). /readyz is ready once startup has finished and
+// this copy is following changes with its snapshots checked (PLAN O3).
 type routes struct {
 	mux      *http.ServeMux
 	handlers atomic.Pointer[handlers]
@@ -192,6 +197,18 @@ func newRoutes(logger *slog.Logger) *routes {
 			pick(h).ServeHTTP(w, r)
 		}
 	}
+	rt.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		h := rt.handlers.Load()
+		switch {
+		case h == nil:
+			api.WriteProblem(w, http.StatusServiceUnavailable, "the server is starting up")
+		case !h.changes.Ready():
+			api.WriteProblem(w, http.StatusServiceUnavailable, "not connected to the database, or snapshots not yet checked")
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ready\n"))
+		}
+	})
 	rt.mux.HandleFunc("/api/v1/", afterStartup(func(h *handlers) http.Handler { return h.api }))
 	rt.mux.HandleFunc("/sdk/v1/", afterStartup(func(h *handlers) http.Handler { return h.sdk }))
 	return rt

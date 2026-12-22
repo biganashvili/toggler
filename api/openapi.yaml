@@ -37,6 +37,25 @@ paths:
               schema:
                 type: string
 
+  /readyz:
+    get:
+      tags: [health]
+      operationId: readyz
+      summary: This copy can serve current flags.
+      description: >
+        Ready when startup has finished, the copy is connected to the
+        database and following changes, and its snapshots were checked
+        against the database since it connected.
+      responses:
+        "200":
+          description: Ready.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          $ref: "#/components/responses/Problem"
+
   /api/v1/setup:
     post:
       tags: [auth]
