@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/url"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,11 +38,12 @@ var ErrAlreadySetUp = apperr.Conflict("setup has already been completed")
 
 // User is an account in a tenant.
 type User struct {
-	ID        uuid.UUID      `json:"id"`
-	Email     string         `json:"email"`
-	Role      string         `json:"role"`
-	CreatedAt time.Time      `json:"created_at"`
-	Tenant    tenants.Tenant `json:"tenant"`
+	ID         uuid.UUID      `json:"id"`
+	Email      string         `json:"email"`
+	Role       string         `json:"role"`
+	CreatedAt  time.Time      `json:"created_at"`
+	DisabledAt *time.Time     `json:"disabled_at"` // nil while the user may sign in
+	Tenant     tenants.Tenant `json:"tenant"`
 }
 
 // Service runs account and sign-in operations for one tenant.
@@ -48,11 +51,14 @@ type Service struct {
 	pool       *pgxpool.Pool
 	tenant     tenants.Tenant
 	sessionTTL time.Duration
+	linkTTL    time.Duration
+	publicURL  *url.URL
 }
 
-// NewService returns a Service for the given tenant. Sessions last sessionTTL.
-func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, sessionTTL time.Duration) *Service {
-	return &Service{pool: pool, tenant: tenant, sessionTTL: sessionTTL}
+// NewService returns a Service for the given tenant. Sessions last
+// sessionTTL; password links last linkTTL and point at publicURL.
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, sessionTTL, linkTTL time.Duration, publicURL *url.URL) *Service {
+	return &Service{pool: pool, tenant: tenant, sessionTTL: sessionTTL, linkTTL: linkTTL, publicURL: publicURL}
 }
 
 // Setup creates the first admin. It fails with ErrAlreadySetUp once any user
@@ -131,4 +137,17 @@ func validatePassword(password string) error {
 		return apperr.Invalid("password", fmt.Sprintf("must be %d to %d characters long", minPasswordLen, maxPasswordLen))
 	}
 	return nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23505"
+}
+
+// wrap adds context to unexpected errors, leaving apperr kinds as they are.
+func wrap(doing string, err error) error {
+	if err == nil || apperr.IsKnown(err) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", doing, err)
 }

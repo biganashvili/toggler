@@ -143,6 +143,158 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/auth/set-password:
+    post:
+      tags: [auth]
+      operationId: setPassword
+      summary: Set a password with a one-time password link.
+      description: >
+        The link stops working, and any sessions of the user end; they then
+        log in. Unknown, used, replaced and expired links, and links of
+        disabled users, all get the same 400. Limited per IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetPassword"
+      responses:
+        "204":
+          description: The password is set.
+        "400":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: List users, by email. Admin only.
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: One page of users.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPage"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Add a user. Admin only.
+      description: >
+        The user has no password until they set one with the returned
+        one-time link, which the admin hands to them. The response is
+        not cached.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewUserRequest"
+      responses:
+        "201":
+          description: The user, with their password link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewUser"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/userID"
+    patch:
+      tags: [users]
+      operationId: editUser
+      summary: Change a user's role, or disable or enable them. Admin only.
+      description: >
+        Disabling ends the user's sessions at once. The last enabled admin
+        can't be demoted or disabled (409).
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserEdit"
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/users/{id}/reset-password:
+    parameters:
+      - $ref: "#/components/parameters/userID"
+    post:
+      tags: [users]
+      operationId: resetPassword
+      summary: Replace a user's password with a new one-time link. Admin only.
+      description: >
+        The old password and any earlier link stop working, and the user's
+        sessions end, at once. The response is not cached.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The new link.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [password_link]
+                properties:
+                  password_link:
+                    $ref: "#/components/schemas/PasswordLink"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/projects:
     get:
       tags: [projects]
@@ -756,6 +908,13 @@ components:
       description: The next_cursor of the previous page.
       schema:
         type: string
+    userID:
+      name: id
+      in: path
+      required: true
+      description: The user's id.
+      schema:
+        type: string
     project:
       name: project
       in: path
@@ -825,7 +984,7 @@ components:
 
     User:
       type: object
-      required: [id, email, role, created_at, tenant]
+      required: [id, email, role, created_at, disabled_at, tenant]
       properties:
         id:
           type: string
@@ -833,13 +992,88 @@ components:
         email:
           type: string
         role:
-          type: string
-          enum: [admin, member]
+          $ref: "#/components/schemas/Role"
         created_at:
           type: string
           format: date-time
+        disabled_at:
+          type: [string, "null"]
+          format: date-time
+          description: When an admin disabled the user; null while they may sign in.
         tenant:
           $ref: "#/components/schemas/Tenant"
+
+    Role:
+      type: string
+      enum: [admin, member]
+      description: Admins can do everything; members manage projects, environments, flags and values (SPEC §5).
+
+    UserPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as cursor to get the next page; null on the last page.
+
+    NewUserRequest:
+      type: object
+      required: [email, role]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
+
+    PasswordLink:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url:
+          type: string
+          description: >
+            PUBLIC_URL/set-password#token=... Shown once; the admin hands it
+            to the user. The token is in the fragment so it stays out of logs.
+        expires_at:
+          type: string
+          format: date-time
+
+    NewUser:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          required: [password_link]
+          properties:
+            password_link:
+              $ref: "#/components/schemas/PasswordLink"
+
+    UserEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+        disabled:
+          type: boolean
+          description: true disables the user and ends their sessions; false enables them again.
+
+    SetPassword:
+      type: object
+      required: [token, password]
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          description: The token from the password link's fragment.
+        password:
+          type: string
+          minLength: 12
+          maxLength: 256
 
     NewProject:
       type: object

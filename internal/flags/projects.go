@@ -9,6 +9,7 @@ import (
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/biganashvili/toggler/internal/paging"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -20,10 +21,10 @@ type ProjectDetail struct {
 }
 
 // ListProjects returns one page of the tenant's projects in use, by key.
-func (s *Service) ListProjects(ctx context.Context, q ListQuery) (Page[Project], error) {
-	after, err := q.after()
+func (s *Service) ListProjects(ctx context.Context, q paging.Query) (paging.Page[Project], error) {
+	after, err := q.After()
 	if err != nil {
-		return Page[Project]{}, err
+		return paging.Page[Project]{}, err
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, key, name, created_at FROM projects
@@ -31,13 +32,13 @@ func (s *Service) ListProjects(ctx context.Context, q ListQuery) (Page[Project],
 		  ORDER BY key LIMIT $3`,
 		s.tenant.ID, after, q.Limit+1)
 	if err != nil {
-		return Page[Project]{}, wrap("listing projects", err)
+		return paging.Page[Project]{}, wrap("listing projects", err)
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Project])
 	if err != nil {
-		return Page[Project]{}, wrap("listing projects", err)
+		return paging.Page[Project]{}, wrap("listing projects", err)
 	}
-	return pageOf(items, q.Limit, func(p Project) string { return p.Key }), nil
+	return paging.Of(items, q, func(p Project) string { return p.Key }), nil
 }
 
 // GetProject returns a project in use with its environments.
@@ -59,12 +60,12 @@ func (s *Service) GetProject(ctx context.Context, key string) (ProjectDetail, er
 
 // ListEnvironments returns all of a project's environments, in order. A
 // project has few, so the list is always one page.
-func (s *Service) ListEnvironments(ctx context.Context, projectKey string) (Page[Environment], error) {
+func (s *Service) ListEnvironments(ctx context.Context, projectKey string) (paging.Page[Environment], error) {
 	d, err := s.GetProject(ctx, projectKey)
 	if err != nil {
-		return Page[Environment]{}, err
+		return paging.Page[Environment]{}, err
 	}
-	return Page[Environment]{Items: d.Environments}, nil
+	return paging.Page[Environment]{Items: d.Environments}, nil
 }
 
 // ProjectEdit renames a project; a nil Name leaves it as it is.

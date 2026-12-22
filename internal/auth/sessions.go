@@ -40,7 +40,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, Sess
 	email = CanonicalEmail(email)
 	var (
 		u        = User{Tenant: s.tenant}
-		hash     string
+		hash     *string // nil until the user sets a password
 		disabled *time.Time
 	)
 	err := s.pool.QueryRow(ctx,
@@ -54,7 +54,11 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, Sess
 	if err != nil {
 		return User{}, Session{}, fmt.Errorf("looking up user: %w", err)
 	}
-	ok, err := checkPassword(ctx, hash, password)
+	if hash == nil {
+		_, _ = checkPassword(ctx, dummyHash, password)
+		return User{}, Session{}, ErrBadCredentials
+	}
+	ok, err := checkPassword(ctx, *hash, password)
 	if err != nil {
 		return User{}, Session{}, fmt.Errorf("checking password: %w", err)
 	}
@@ -96,8 +100,8 @@ func (s *Service) Authenticate(ctx context.Context, token string) (User, error) 
 		   FROM users
 		  WHERE sessions.id_hash = $1 AND sessions.expires_at > now()
 		    AND users.id = sessions.user_id AND users.disabled_at IS NULL AND users.tenant_id = $2
-		 RETURNING users.id, users.email, users.role, users.created_at`,
-		tokenHash(token), s.tenant.ID).Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt)
+		 RETURNING users.id, users.email, users.role, users.created_at, users.disabled_at`,
+		tokenHash(token), s.tenant.ID).Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &u.DisabledAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoSession
 	}

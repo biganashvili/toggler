@@ -7,6 +7,7 @@ import (
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/flags"
+	"github.com/biganashvili/toggler/internal/paging"
 	"github.com/google/uuid"
 )
 
@@ -36,7 +37,7 @@ func (h *Handler) listFlags(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	if q.ListQuery, err = listQuery(r); err != nil {
+	if q.Query, err = listQuery(r); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -171,7 +172,7 @@ func intParam(r *http.Request, name string, def int) (int, error) {
 }
 
 // listQuery reads the limit and cursor of a paged list.
-func listQuery(r *http.Request) (flags.ListQuery, error) {
-	limit, err := intParam(r, "limit", flags.DefaultLimit)
-	return flags.ListQuery{Limit: limit, Cursor: r.URL.Query().Get("cursor")}, err
+func listQuery(r *http.Request) (paging.Query, error) {
+	limit, err := intParam(r, "limit", paging.DefaultLimit)
+	return paging.Query{Limit: limit, Cursor: r.URL.Query().Get("cursor")}, err
 }
