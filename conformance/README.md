@@ -34,7 +34,7 @@ Other commands:
 
 ## The test adapter protocol
 
-The adapter is a small HTTP server around one provider. It needs only the language's standard HTTP library. Every body is JSON, and every answer is `200` unless the adapter itself is broken.
+The adapter is a small HTTP server around one provider. It needs only the language's standard HTTP library. Every body is JSON, and every answer is `200` unless the adapter itself is broken. The one expected exception: `/init` answers `400` with `{"error"}` for an option the provider doesn't support yet, such as `mode: streaming` before streaming exists. The runner then fails that scenario with the error, so run only the scenarios that apply (`--only`).
 
 | Request | Body | Answer |
 |---|---|---|
@@ -47,7 +47,7 @@ The adapter is a small HTTP server around one provider. It needs only the langua
 - **`/init`:**
   - It shuts down any previous provider and creates a new one with `baseUrl`, `sdkKey` and `options`.
   - It records events from that moment on, so `/events` lists only the new provider's events.
-  - It must answer even when the provider is `NOT_READY`, because `initialize()` never fails when the network is down.
+  - It must answer even when `initialize()` reported a failure, which it does when the server can't be reached and there is no bootstrap. `status` is then `ERROR`.
 - **`/evaluate`:**
   - `type` is `boolean`, `string`, `number` or `object`. Call the matching OpenFeature evaluation, for example `getBooleanDetails`.
   - Return the details as they come: `reason` is the OpenFeature reason, such as `STATIC`, `DEFAULT` or `ERROR`, and `errorCode` is the error code, such as `FLAG_NOT_FOUND`, or empty.
