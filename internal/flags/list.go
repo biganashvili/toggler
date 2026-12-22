@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/jackc/pgx/v5"
@@ -79,7 +78,7 @@ func (s *Service) ListFlags(ctx context.Context, projectKey string, q FlagQuery)
 	if len(items) == 0 {
 		// An empty page is either a project with no such flags or no
 		// project at all; only the second is a 404.
-		if err := s.projectExists(ctx, projectKey); err != nil {
+		if _, err := s.readProject(ctx, s.pool, projectKey, false); err != nil {
 			return Page[Flag]{}, wrap("listing flags", err)
 		}
 	}
@@ -103,18 +102,6 @@ func scanFlag(row pgx.CollectableRow) (Flag, error) {
 		return Flag{}, err
 	}
 	return f, json.Unmarshal(values, &f.Values)
-}
-
-// projectExists reports NotFound unless this tenant has the project in use.
-func (s *Service) projectExists(ctx context.Context, key string) error {
-	var exists bool
-	err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM projects WHERE tenant_id = $1 AND key = $2 AND archived_at IS NULL)`,
-		s.tenant.ID, key).Scan(&exists)
-	if err == nil && !exists {
-		err = apperr.NotFound(fmt.Sprintf("project %q", key))
-	}
-	return err
 }
 
 // Cursors are opaque to clients: the last key of the page, encoded.

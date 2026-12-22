@@ -67,24 +67,28 @@ func (s *Service) ListEnvironments(ctx context.Context, projectKey string) (Page
 	return Page[Environment]{Items: d.Environments}, nil
 }
 
+// ProjectEdit renames a project; a nil Name leaves it as it is.
+type ProjectEdit struct {
+	Name *string
+}
+
 // EditProject renames a project. Its key never changes.
-func (s *Service) EditProject(ctx context.Context, by audit.Actor, key string, name *string) (Project, error) {
+func (s *Service) EditProject(ctx context.Context, by audit.Actor, key string, e ProjectEdit) (Project, error) {
+	name, err := editedName(e.Name)
+	if err != nil {
+		return Project{}, err
+	}
 	var p Project
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		before, err := s.readProject(ctx, tx, key, true)
 		if err != nil {
 			return err
 		}
 		p = before
-		if name == nil {
+		if name == nil || *name == before.Name {
 			return nil
 		}
-		if p.Name = strings.TrimSpace(*name); p.Name == "" {
-			return apperr.Invalid("name", "must not be blank")
-		}
-		if p.Name == before.Name {
-			return nil
-		}
+		p.Name = *name
 		if _, err := tx.Exec(ctx, `UPDATE projects SET name = $2 WHERE id = $1`, p.ID, p.Name); err != nil {
 			return err
 		}
@@ -99,13 +103,19 @@ func (s *Service) EditProject(ctx context.Context, by audit.Actor, key string, n
 	return p, nil
 }
 
-// readProject reads a project in use by key, locking it if asked.
-func (s *Service) readProject(ctx context.Context, tx pgx.Tx, key string, lock bool) (Project, error) {
+// querier is a pool or a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// readProject reads a project of this tenant in use by key: the one place
+// that says what "in use" means. With lock it locks the project.
+func (s *Service) readProject(ctx context.Context, q querier, key string, lock bool) (Project, error) {
 	query := `SELECT id, key, name, created_at FROM projects WHERE tenant_id = $1 AND key = $2 AND archived_at IS NULL`
 	if lock {
 		query += ` FOR UPDATE`
 	}
-	rows, err := tx.Query(ctx, query, s.tenant.ID, key)
+	rows, err := q.Query(ctx, query, s.tenant.ID, key)
 	if err != nil {
 		return Project{}, err
 	}
@@ -138,15 +148,12 @@ type EnvironmentEdit struct {
 // environment of the project 1..N. Neither is served to SDKs, so no
 // environment's version changes.
 func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKey, envKey string, e EnvironmentEdit) (Environment, error) {
-	if e.Name != nil {
-		trimmed := strings.TrimSpace(*e.Name)
-		if trimmed == "" {
-			return Environment{}, apperr.Invalid("name", "must not be blank")
-		}
-		e.Name = &trimmed
+	name, err := editedName(e.Name)
+	if err != nil {
+		return Environment{}, err
 	}
 	var edited Environment
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, projectKey)
 		if err != nil {
 			return err
@@ -161,43 +168,52 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 		}
 		before := envs[at]
 		edited = before
-		if e.Name != nil {
-			edited.Name = *e.Name
-		}
-		if e.Position != nil {
-			if *e.Position < 1 || *e.Position > len(envs) {
-				return apperr.Invalid("position", fmt.Sprintf("must be between 1 and %d", len(envs)))
-			}
-			envs = slices.Insert(slices.Delete(envs, at, at+1), *e.Position-1, edited)
-		}
-		for i := range envs {
-			envs[i].SortOrder = i + 1
-			if envs[i].ID == edited.ID {
-				edited.SortOrder = i + 1
-			}
-		}
-		if edited == before {
-			return nil
-		}
-		for _, env := range envs {
-			if _, err := tx.Exec(ctx, `UPDATE environments SET sort_order = $2 WHERE id = $1`, env.ID, env.SortOrder); err != nil {
+		renamed := name != nil && *name != before.Name
+		if renamed {
+			edited.Name = *name
+			if _, err := tx.Exec(ctx, `UPDATE environments SET name = $2 WHERE id = $1`, edited.ID, edited.Name); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE environments SET name = $2 WHERE id = $1`, edited.ID, edited.Name); err != nil {
-			return err
+		moved := e.Position != nil && *e.Position != at+1
+		if e.Position != nil && (*e.Position < 1 || *e.Position > len(envs)) {
+			return apperr.Invalid("position", fmt.Sprintf("must be between 1 and %d", len(envs)))
+		}
+		if moved {
+			envs = slices.Insert(slices.Delete(envs, at, at+1), *e.Position-1, before)
+			for i, env := range envs {
+				if _, err := tx.Exec(ctx, `UPDATE environments SET sort_order = $2 WHERE id = $1`, env.ID, i+1); err != nil {
+					return err
+				}
+			}
+			edited.SortOrder = *e.Position
+		}
+		if !renamed && !moved {
+			return nil
 		}
 		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "environment.updated", TargetType: "environment", TargetID: edited.ID,
 			ProjectID: &projectID, EnvironmentID: &edited.ID,
-			Before: map[string]any{"name": before.Name, "position": before.SortOrder},
-			After:  map[string]any{"name": edited.Name, "position": edited.SortOrder},
+			Before: map[string]any{"name": before.Name, "sort_order": before.SortOrder},
+			After:  map[string]any{"name": edited.Name, "sort_order": edited.SortOrder},
 		})
 	})
 	if err != nil {
 		return Environment{}, wrap("editing environment", err)
 	}
 	return edited, nil
+}
+
+// editedName checks and trims a new name; nil means no change.
+func editedName(name *string) (*string, error) {
+	if name == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*name)
+	if trimmed == "" {
+		return nil, apperr.Invalid("name", "must not be blank")
+	}
+	return &trimmed, nil
 }
 
 // ArchiveProject stops serving every environment of a project, for good:

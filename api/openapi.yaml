@@ -389,7 +389,8 @@ paths:
       description: >
         The initial value is written to every environment of the project,
         including protected ones, without approval. The value must match the
-        type; null is never a valid value.
+        type; null is never a valid value. A project with no environments
+        refuses flags with 409, since the value would have nowhere to live.
       security:
         - session: []
       requestBody:

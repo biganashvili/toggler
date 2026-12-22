@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -65,18 +66,28 @@ func TestANewEnvironmentStartsWithTheFirstEnvironmentsValues(t *testing.T) {
 	}
 }
 
+// keysOf returns the key of every object in a JSON array.
+func keysOf(t *testing.T, items any) []string {
+	t.Helper()
+	list, ok := items.([]any)
+	if !ok {
+		t.Fatalf("want a JSON array, got %v", items)
+	}
+	var keys []string
+	for _, it := range list {
+		k, _ := it.(map[string]any)["key"].(string)
+		keys = append(keys, k)
+	}
+	return keys
+}
+
 // listPage GETs one page of a list and returns the keys of its items.
 func listPage(t *testing.T, srv *servertest.Server, c *http.Cookie, path string) (keys []string, next string) {
 	t.Helper()
 	r := call(t, srv.URL, "GET", path, nil, c)
 	wantStatus(t, r, http.StatusOK)
-	items, _ := r.Body["items"].([]any)
-	for _, it := range items {
-		k, _ := it.(map[string]any)["key"].(string)
-		keys = append(keys, k)
-	}
 	next, _ = r.Body["next_cursor"].(string)
-	return keys, next
+	return keysOf(t, r.Body["items"]), next
 }
 
 func TestProjectsAreListedByKeyAndPaged(t *testing.T) {
@@ -110,10 +121,7 @@ func TestAProjectIsReadWithItsEnvironmentsInOrderAndCanBeRenamed(t *testing.T) {
 	if r.Body["name"] != "Web shop" || r.Body["key"] != "shop" {
 		t.Errorf("project = %s, want key shop named Web shop", r.Raw)
 	}
-	var envs []string
-	for _, e := range r.Body["environments"].([]any) {
-		envs = append(envs, e.(map[string]any)["key"].(string))
-	}
+	envs := keysOf(t, r.Body["environments"])
 	if !reflect.DeepEqual(envs, []string{"prod", "staging", "dev"}) {
 		t.Errorf("environments %v, want prod, staging, dev in creation order", envs)
 	}
@@ -127,9 +135,10 @@ func TestAProjectIsReadWithItsEnvironmentsInOrderAndCanBeRenamed(t *testing.T) {
 	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/projects/nope/environments", nil, c), http.StatusNotFound)
 }
 
-func envOrder(t *testing.T, srv *servertest.Server, c *http.Cookie) []string {
+// envOrder lists a project's environment keys in order.
+func envOrder(t *testing.T, srv *servertest.Server, c *http.Cookie, project string) []string {
 	t.Helper()
-	keys, _ := listPage(t, srv, c, "/api/v1/projects/shop/environments")
+	keys, _ := listPage(t, srv, c, "/api/v1/projects/"+project+"/environments")
 	return keys
 }
 
@@ -149,11 +158,11 @@ func TestEnvironmentsCanBeRenamedAndReordered(t *testing.T) {
 	if r.Body["name"] != "Development" || r.Body["sort_order"] != 1.0 {
 		t.Errorf("edited dev = %s, want name Development at sort_order 1", r.Raw)
 	}
-	if got := envOrder(t, srv, c); !reflect.DeepEqual(got, []string{"dev", "prod", "staging"}) {
+	if got := envOrder(t, srv, c, "shop"); !reflect.DeepEqual(got, []string{"dev", "prod", "staging"}) {
 		t.Fatalf("order %v after moving dev first, want dev, prod, staging", got)
 	}
 	wantStatus(t, patch("dev", map[string]any{"position": 3}), http.StatusOK)
-	if got := envOrder(t, srv, c); !reflect.DeepEqual(got, []string{"prod", "staging", "dev"}) {
+	if got := envOrder(t, srv, c, "shop"); !reflect.DeepEqual(got, []string{"prod", "staging", "dev"}) {
 		t.Fatalf("order %v after moving dev last, want prod, staging, dev", got)
 	}
 	d := call(t, srv.URL, "GET", "/api/v1/projects/shop", nil, c)
@@ -239,5 +248,53 @@ func TestArchivingAProjectStopsServingItAndKeepsItsKeyTaken(t *testing.T) {
 	wantProblem(t, call(t, srv.URL, "POST", "/api/v1/projects", map[string]any{"key": "shop"}, c), http.StatusConflict)
 	if rows := auditRows(t, env["DATABASE_URL"], "project.archived"); len(rows) != 1 || rows[0].ActorDisplay != adminEmail {
 		t.Errorf("audit project.archived = %+v, want one row by %s", rows, adminEmail)
+	}
+}
+
+func TestAFlagNeedsAnEnvironmentToKeepItsValue(t *testing.T) {
+	srv, c := adminSession(t, servertest.DefaultEnv(t))
+	mustCreate(t, srv, c, "/api/v1/projects", map[string]any{"key": "shop"})
+
+	wantProblem(t, call(t, srv.URL, "POST", "/api/v1/projects/shop/flags",
+		map[string]any{"key": "new-checkout", "type": "boolean", "value": true}, c), http.StatusConflict)
+}
+
+func TestChangesRacingAProjectArchiveWaitAndFindNothing(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, c := adminSession(t, env)
+	shopProdSDKKey(t, srv, c)
+	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
+
+	// Play an archive that has changed the project but not yet committed.
+	ctx := context.Background()
+	tx, err := servertest.Connect(t, env["DATABASE_URL"]).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET archived_at = now() WHERE key = 'shop'`); err != nil {
+		t.Fatal(err)
+	}
+	value := make(chan response)
+	key := make(chan response)
+	go func() { value <- setValue(t, srv, c, "new-checkout", "prod", true, 1) }()
+	go func() { key <- call(t, srv.URL, "POST", "/api/v1/projects/shop/environments/prod/sdk-keys", nil, c) }()
+	select {
+	case r := <-value:
+		t.Fatalf("the value change finished (%d) while an archive held the project", r.Status)
+	case r := <-key:
+		t.Fatalf("the SDK key creation finished (%d) while an archive held the project", r.Status)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	wantProblem(t, <-value, http.StatusNotFound)
+	wantProblem(t, <-key, http.StatusNotFound)
+	// Only the setup's own key creation is on record.
+	for action, want := range map[string]int{"flag.value.updated": 0, "sdk_key.created": 1} {
+		if n := len(auditRows(t, env["DATABASE_URL"], action)); n != want {
+			t.Errorf("%s rows = %d, want %d: a change to an archived project was recorded", action, n, want)
+		}
 	}
 }

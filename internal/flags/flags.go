@@ -119,14 +119,20 @@ func (s *Service) CreateProject(ctx context.Context, by audit.Actor, key, name s
 	return p, nil
 }
 
+// NewEnvironment is what's needed to add an environment.
+type NewEnvironment struct {
+	Key, Name string
+	Source    string // key of the environment to copy values from; empty for the first by order
+}
+
 // CreateEnvironment adds an environment to a project, after the existing
-// ones. Every flag gets the value it has in the source environment: the one
-// with key source, or the project's first environment when source is empty.
-func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, projectKey, key, name, source string) (Environment, error) {
-	if err := validSlugKey(key); err != nil {
+// ones. Every flag gets the value it has in the source environment.
+func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, projectKey string, ne NewEnvironment) (Environment, error) {
+	if err := validSlugKey(ne.Key); err != nil {
 		return Environment{}, err
 	}
-	e := Environment{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(name, key), Version: 1}
+	key, source := ne.Key, ne.Source
+	e := Environment{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(ne.Name, key), Version: 1}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, projectKey)
 		if err != nil {
@@ -225,6 +231,12 @@ func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey str
 		if err != nil {
 			return err
 		}
+		// A flag's value lives only in its environments, so with none the
+		// initial value would be lost and later environments would start
+		// without the flag.
+		if len(envs) == 0 {
+			return apperr.Conflict("project %q has no environments yet; add one before creating flags", projectKey)
+		}
 		for _, e := range envs {
 			envIDs = append(envIDs, e.ID)
 			f.Values[e.Key] = value
@@ -244,17 +256,11 @@ func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey str
 	return f, nil
 }
 
-// lockProject finds a project of this tenant by key and locks it, so
-// environment and flag creation in one project don't interleave.
+// lockProject finds a project of this tenant in use by key and locks it,
+// so changes to its environments and flags don't interleave.
 func (s *Service) lockProject(ctx context.Context, tx pgx.Tx, key string) (uuid.UUID, error) {
-	var id uuid.UUID
-	err := tx.QueryRow(ctx,
-		`SELECT id FROM projects WHERE tenant_id = $1 AND key = $2 AND archived_at IS NULL FOR UPDATE`,
-		s.tenant.ID, key).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, apperr.NotFound(fmt.Sprintf("project %q", key))
-	}
-	return id, err
+	p, err := s.readProject(ctx, tx, key, true)
+	return p.ID, err
 }
 
 // validSlugKey checks a project or environment key.
