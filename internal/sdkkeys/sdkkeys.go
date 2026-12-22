@@ -57,10 +57,6 @@ func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc) *
 
 // Create issues a new key for an environment.
 func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey string) (IssuedKey, error) {
-	projectID, envID, err := s.environment(ctx, projectKey, envKey)
-	if err != nil {
-		return IssuedKey{}, err
-	}
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return IssuedKey{}, err
@@ -68,8 +64,12 @@ func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey
 	key := keyPrefix + base64.RawURLEncoding.EncodeToString(secret)
 	c := IssuedKey{ID: uuid.Must(uuid.NewV7()), Prefix: key[:displayLen], Key: key}
 	h := Hash(key)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx,
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		projectID, envID, err := s.environment(ctx, tx, projectKey, envKey)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx,
 			`INSERT INTO sdk_keys (id, environment_id, prefix, key_hash) VALUES ($1, $2, $3, $4) RETURNING created_at`,
 			c.ID, envID, c.Prefix, h[:]).Scan(&c.CreatedAt)
 		if err != nil {
@@ -93,16 +93,16 @@ func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey
 
 // Revoke makes a key stop working at once.
 func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey string, id uuid.UUID) error {
-	projectID, envID, err := s.environment(ctx, projectKey, envKey)
-	if err != nil {
-		return err
-	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		projectID, envID, err := s.environment(ctx, tx, projectKey, envKey)
+		if err != nil {
+			return err
+		}
 		var (
 			prefix string
 			now    bool // revoked by this transaction, not earlier
 		)
-		err := tx.QueryRow(ctx,
+		err = tx.QueryRow(ctx,
 			`UPDATE sdk_keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1 AND environment_id = $2
 			 RETURNING prefix, revoked_at = now()`, id, envID).Scan(&prefix, &now)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -126,11 +126,13 @@ func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey
 	return nil
 }
 
-// environment finds an environment of this tenant and its project.
-func (s *Service) environment(ctx context.Context, projectKey, envKey string) (projectID, envID uuid.UUID, err error) {
-	err = s.pool.QueryRow(ctx,
+// environment finds an environment of this tenant and its project, sharing
+// the project's lock so the project can't be archived meanwhile.
+func (s *Service) environment(ctx context.Context, tx pgx.Tx, projectKey, envKey string) (projectID, envID uuid.UUID, err error) {
+	err = tx.QueryRow(ctx,
 		`SELECT p.id, e.id FROM environments e JOIN projects p ON p.id = e.project_id
-		  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL AND e.key = $3`,
+		  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL AND e.key = $3
+		    FOR SHARE OF p`,
 		s.tenant.ID, projectKey, envKey).Scan(&projectID, &envID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, uuid.Nil, apperr.NotFound(fmt.Sprintf("environment %q in project %q", envKey, projectKey))

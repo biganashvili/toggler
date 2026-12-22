@@ -10,32 +10,6 @@ import (
 	"github.com/google/uuid"
 )
 
-func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Key, Name string }
-	if !h.decode(w, r, &in) {
-		return
-	}
-	p, err := h.flags.CreateProject(r.Context(), actor(r), in.Key, in.Name)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, p)
-}
-
-func (h *Handler) createEnvironment(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Key, Name string }
-	if !h.decode(w, r, &in) {
-		return
-	}
-	e, err := h.flags.CreateEnvironment(r.Context(), actor(r), r.PathValue("project"), in.Key, in.Name)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, e)
-}
-
 func (h *Handler) createFlag(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Key, Name, Description string
@@ -56,13 +30,13 @@ func (h *Handler) createFlag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listFlags(w http.ResponseWriter, r *http.Request) {
-	q := flags.FlagQuery{Cursor: r.URL.Query().Get("cursor")}
+	var q flags.FlagQuery
 	var err error
 	if q.Archived, err = boolParam(r, "archived", false); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if q.Limit, err = intParam(r, "limit", flags.DefaultLimit); err != nil {
+	if q.ListQuery, err = listQuery(r); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -194,4 +168,10 @@ func intParam(r *http.Request, name string, def int) (int, error) {
 		return 0, apperr.BadRequest("%s must be a whole number", name)
 	}
 	return n, nil
+}
+
+// listQuery reads the limit and cursor of a paged list.
+func listQuery(r *http.Request) (flags.ListQuery, error) {
+	limit, err := intParam(r, "limit", flags.DefaultLimit)
+	return flags.ListQuery{Limit: limit, Cursor: r.URL.Query().Get("cursor")}, err
 }

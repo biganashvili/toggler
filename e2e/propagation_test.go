@@ -145,3 +145,18 @@ func waitForStatus(t *testing.T, srv *servertest.Server, key string, want int) {
 		return fetchFlags(t, srv, key, "").Status == want
 	})
 }
+
+func TestANewEnvironmentAndAnArchivedProjectReachAnotherCopyWithinASecond(t *testing.T) {
+	a, b, c := twoCopies(t, servertest.DefaultEnv(t).With("RECONCILE_INTERVAL", "1h"))
+	shopProdSDKKey(t, a, c)
+	mustCreate(t, a, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": true})
+
+	mustCreate(t, a, c, "/api/v1/projects/shop/environments", map[string]any{"key": "qa", "source": "prod"})
+	key := mustCreate(t, a, c, "/api/v1/projects/shop/environments/qa/sdk-keys", nil).Body["key"].(string)
+	within(t, time.Second, b, key, "new-checkout", true)
+
+	wantStatus(t, call(t, a.URL, "POST", "/api/v1/projects/shop/archive", nil, c), http.StatusNoContent)
+	waitUntil(t, time.Second, "copy B refusing the archived project's key", func() bool {
+		return fetchFlags(t, b, key, "").Status == http.StatusUnauthorized
+	})
+}

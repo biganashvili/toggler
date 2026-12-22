@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
@@ -153,15 +152,12 @@ func (s *Service) GetFlag(ctx context.Context, projectKey, flagKey string) (Flag
 // so no environment's version changes. An edit that changes nothing is not
 // audited.
 func (s *Service) EditFlag(ctx context.Context, by audit.Actor, projectKey, flagKey string, e FlagEdit) (Flag, error) {
-	if e.Name != nil {
-		trimmed := strings.TrimSpace(*e.Name)
-		if trimmed == "" {
-			return Flag{}, apperr.Invalid("name", "must not be blank")
-		}
-		e.Name = &trimmed
+	var err error
+	if e.Name, err = editedName(e.Name); err != nil {
+		return Flag{}, err
 	}
 	var f Flag
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		ref, err := s.findFlag(ctx, tx, projectKey, flagKey, true)
 		if err != nil {
 			return err

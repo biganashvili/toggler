@@ -45,7 +45,7 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 			   JOIN flag_values v  ON v.flag_id = f.id AND v.environment_id = e.id
 			  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL
 			    AND f.key = $3 AND e.key = $4
-			    FOR UPDATE OF v FOR SHARE OF f`,
+			    FOR UPDATE OF v FOR SHARE OF f, p`,
 			s.tenant.ID, projectKey, flagKey, envKey).
 			Scan(&projectID, &flagID, &v.Type, &archived, &envID, &protected, &v.Value, &v.Revision, &v.UpdatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -54,9 +54,10 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 		if err != nil {
 			return err
 		}
-		// The shared lock on the flag waits for an archive in progress, so
-		// an archived flag is seen as such and its values stay as they
-		// were when it was archived.
+		// The shared locks on the flag and project wait for an archive in
+		// progress, so an archived flag is seen as such and its values stay
+		// as they were when it was archived; an archived project is not
+		// found at all.
 		if archived {
 			return apperr.Conflict("flag %q is archived; restore it before changing its values", flagKey)
 		}
