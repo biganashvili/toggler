@@ -74,6 +74,9 @@ func (checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return checkStream(req, resp)
+	}
 	body, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if err != nil {
@@ -102,6 +105,32 @@ func (checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("%s %s: response %d does not match the OpenAPI spec: %s\nbody: %s",
 			req.Method, req.URL.Path, resp.StatusCode, describe(verrs), body)
 	}
+	return resp, nil
+}
+
+// checkStream checks a server-sent events response without reading its
+// body, which never ends: the operation must document this status with a
+// text/event-stream response.
+func checkStream(req *http.Request, resp *http.Response) (*http.Response, error) {
+	pathItem, findErrs, pattern := paths.FindPath(req, contract.model, nil)
+	if len(findErrs) > 0 || pattern == "" {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("%s %s streams events but is not in the OpenAPI spec", req.Method, req.URL.Path)
+	}
+	op := pathItem.GetOperations().GetOrZero(strings.ToLower(req.Method))
+	var documented bool
+	if op != nil && op.Responses != nil {
+		if r := op.Responses.Codes.GetOrZero(fmt.Sprint(resp.StatusCode)); r != nil && r.Content != nil {
+			documented = r.Content.GetOrZero("text/event-stream") != nil
+		}
+	}
+	if !documented {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("%s %s: a %d event stream is not in the OpenAPI spec", req.Method, req.URL.Path, resp.StatusCode)
+	}
+	contract.mu.Lock()
+	contract.exercised[req.Method+" "+pattern] = true
+	contract.mu.Unlock()
 	return resp, nil
 }
 

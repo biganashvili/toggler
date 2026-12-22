@@ -388,6 +388,41 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /sdk/v1/stream:
+    get:
+      tags: [sdk]
+      operationId: streamFlags
+      summary: Receive the environment's snapshot now and after every change (server-sent events).
+      description: >
+        Sends `event: snapshot` with `id: <version>` and the same body as
+        GET /sdk/v1/flags on connect, unless `Last-Event-ID` equals the current
+        version, and again after every change. A `: ping` comment is sent
+        every SSE_HEARTBEAT_INTERVAL (default 25s). The stream ends when the
+        key is revoked or expires.
+      security:
+        - sdkKey: []
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: The last version received, when reconnecting.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: An open event stream.
+          headers:
+            X-Accel-Buffering:
+              description: Always "no", so proxies such as nginx don't buffer the stream.
+              schema:
+                type: string
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Problem"
+
 components:
   securitySchemes:
     session:

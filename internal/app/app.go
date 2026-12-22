@@ -167,7 +167,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	}
 	return &handlers{
 		api:     api.New(svc, logger, cfg.SecureCookies()),
-		sdk:     sdk.New(store, api.WriteProblem),
+		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, ctx.Done()),
 		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval),
 	}, nil
 }

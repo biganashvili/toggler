@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/biganashvili/toggler/internal/sdkkeys"
 	"github.com/biganashvili/toggler/internal/snapshot"
 )
 
@@ -16,15 +15,18 @@ type ProblemWriter func(w http.ResponseWriter, status int, detail string)
 
 // Handler serves /sdk/v1.
 type Handler struct {
-	store   *snapshot.Store
-	problem ProblemWriter
-	mux     *http.ServeMux
+	store     *snapshot.Store
+	problem   ProblemWriter
+	mux       *http.ServeMux
+	heartbeat time.Duration   // between ": ping" comments on streams
+	stop      <-chan struct{} // closed when the server stops, ending streams
 }
 
-// New returns the /sdk/v1 handler.
-func New(store *snapshot.Store, problem ProblemWriter) *Handler {
-	h := &Handler{store: store, problem: problem, mux: http.NewServeMux()}
+// New returns the /sdk/v1 handler. Streams end when stop is closed.
+func New(store *snapshot.Store, problem ProblemWriter, heartbeat time.Duration, stop <-chan struct{}) *Handler {
+	h := &Handler{store: store, problem: problem, mux: http.NewServeMux(), heartbeat: heartbeat, stop: stop}
 	h.mux.HandleFunc("GET /sdk/v1/flags", h.flags)
+	h.mux.HandleFunc("GET /sdk/v1/stream", h.stream)
 	return h
 }
 
@@ -32,10 +34,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.Serv
 
 // flags serves the environment's snapshot, or 304 if the caller has it.
 func (h *Handler) flags(w http.ResponseWriter, r *http.Request) {
-	snap, ok := h.authenticate(r)
+	hash, ok := keyHash(r)
 	if !ok {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="sdk"`)
-		h.problem(w, http.StatusUnauthorized, "missing, unknown, revoked or expired SDK key")
+		h.unauthorized(w)
+		return
+	}
+	snap, ok := h.store.Lookup(hash, time.Now())
+	if !ok {
+		h.unauthorized(w)
 		return
 	}
 	w.Header().Set("ETag", snap.ETag)
@@ -48,12 +54,9 @@ func (h *Handler) flags(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(snap.Body)
 }
 
-func (h *Handler) authenticate(r *http.Request) (*snapshot.Snapshot, bool) {
-	scheme, key, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || key == "" {
-		return nil, false
-	}
-	return h.store.Lookup(sdkkeys.Hash(strings.TrimSpace(key)), time.Now())
+func (h *Handler) unauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="sdk"`)
+	h.problem(w, http.StatusUnauthorized, "missing, unknown, revoked or expired SDK key")
 }
 
 // etagMatches reports whether an If-None-Match header names etag.

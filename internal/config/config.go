@@ -22,6 +22,7 @@ type Config struct {
 	EmergencyWebhookURL    string
 	EmergencyWebhookSecret string
 	ReconcileInterval      time.Duration
+	SSEHeartbeatInterval   time.Duration
 	UsageRetentionDays     int
 	LogLevel               slog.Level
 	OTLPEndpoint           string
@@ -40,6 +41,7 @@ func Load(getenv func(string) string) (Config, error) {
 		EmergencyWebhookURL:    r.optional("EMERGENCY_WEBHOOK_URL", ""),
 		EmergencyWebhookSecret: r.optional("EMERGENCY_WEBHOOK_SECRET", ""),
 		ReconcileInterval:      r.duration("RECONCILE_INTERVAL", 30*time.Second),
+		SSEHeartbeatInterval:   r.duration("SSE_HEARTBEAT_INTERVAL", 25*time.Second),
 		UsageRetentionDays:     r.positiveInt("USAGE_RETENTION_DAYS", 90),
 		LogLevel:               r.logLevel("LOG_LEVEL", slog.LevelInfo),
 		OTLPEndpoint:           r.optional("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
