@@ -1,0 +1,225 @@
+// Package snapshot keeps every environment's served flags in memory, so SDK
+// requests never touch Postgres (PLAN T4; SPEC §3).
+//
+// The whole state sits behind one atomic pointer. Readers load it without
+// locking; writers build a new state and swap it in.
+package snapshot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/biganashvili/toggler/internal/sdkkeys"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Flag is one served flag.
+type Flag struct {
+	Type  string          `json:"type"`
+	Value json.RawMessage `json:"value"`
+}
+
+// Snapshot is what one environment serves at one version.
+type Snapshot struct {
+	EnvironmentID uuid.UUID
+	Version       int64
+	ETag          string          // `"<env_id>-<version>"`
+	Body          []byte          // pre-serialized GET /sdk/v1/flags body (SPEC §4.1)
+	Flags         map[string]Flag // by flag key
+}
+
+// keyEntry is what the store knows about one valid SDK key.
+type keyEntry struct {
+	environmentID uuid.UUID
+	expiresAt     *time.Time
+}
+
+type state struct {
+	snapshots map[uuid.UUID]*Snapshot
+	keys      map[sdkkeys.KeyHash]keyEntry
+}
+
+// Store holds the snapshots and the SDK key map.
+type Store struct {
+	pool    *pgxpool.Pool
+	current atomic.Pointer[state]
+	write   sync.Mutex // serializes writers; readers never lock
+}
+
+// NewStore returns an empty Store; call Load before serving.
+func NewStore(pool *pgxpool.Pool) *Store {
+	s := &Store{pool: pool}
+	s.current.Store(&state{snapshots: map[uuid.UUID]*Snapshot{}, keys: map[sdkkeys.KeyHash]keyEntry{}})
+	return s
+}
+
+// Lookup returns the snapshot for the environment an SDK key belongs to. It
+// reports false for unknown, revoked or expired keys.
+func (s *Store) Lookup(hash sdkkeys.KeyHash, now time.Time) (*Snapshot, bool) {
+	st := s.current.Load()
+	k, ok := st.keys[hash]
+	if !ok || (k.expiresAt != nil && !now.Before(*k.expiresAt)) {
+		return nil, false
+	}
+	snap, ok := st.snapshots[k.environmentID]
+	return snap, ok
+}
+
+// Load reads every environment's snapshot and every valid key.
+func (s *Store) Load(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx,
+		`SELECT e.id FROM environments e JOIN projects p ON p.id = e.project_id WHERE p.archived_at IS NULL`)
+	if err != nil {
+		return fmt.Errorf("listing environments: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return fmt.Errorf("listing environments: %w", err)
+	}
+	if err := s.ReloadEnvironments(ctx, ids); err != nil {
+		return err
+	}
+	return s.ReloadKeys(ctx)
+}
+
+// ReloadEnvironments rebuilds the given environments' snapshots. A snapshot
+// is never replaced by an older version, so concurrent reloads are safe.
+func (s *Store) ReloadEnvironments(ctx context.Context, ids []uuid.UUID) error {
+	built := make([]*Snapshot, 0, len(ids))
+	for _, id := range ids {
+		snap, err := s.build(ctx, id)
+		if err != nil {
+			return err
+		}
+		built = append(built, snap)
+	}
+	s.swap(func(old, next *state) {
+		next.snapshots = make(map[uuid.UUID]*Snapshot, len(old.snapshots)+len(built))
+		for id, snap := range old.snapshots {
+			next.snapshots[id] = snap
+		}
+		for i, snap := range built {
+			if snap == nil { // no longer served, e.g. its project was archived
+				delete(next.snapshots, ids[i])
+				continue
+			}
+			if cur, ok := next.snapshots[snap.EnvironmentID]; ok && cur.Version > snap.Version {
+				continue
+			}
+			next.snapshots[snap.EnvironmentID] = snap
+		}
+	})
+	return nil
+}
+
+// ReloadKeys rereads the valid SDK keys. The read and the swap happen under
+// the writer lock: key changes carry no version, so a reload that read the
+// table earlier must not land after one that read it later (it could bring a
+// revoked key back).
+func (s *Store) ReloadKeys(ctx context.Context) error {
+	s.write.Lock()
+	defer s.write.Unlock()
+
+	rows, err := s.pool.Query(ctx,
+		`SELECT key_hash, environment_id, expires_at FROM sdk_keys
+		  WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`)
+	if err != nil {
+		return fmt.Errorf("loading SDK keys: %w", err)
+	}
+	defer rows.Close()
+	keys := map[sdkkeys.KeyHash]keyEntry{}
+	for rows.Next() {
+		var hash []byte
+		var k keyEntry
+		if err := rows.Scan(&hash, &k.environmentID, &k.expiresAt); err != nil {
+			return fmt.Errorf("loading SDK keys: %w", err)
+		}
+		if len(hash) != len(sdkkeys.KeyHash{}) {
+			return fmt.Errorf("loading SDK keys: hash of length %d", len(hash))
+		}
+		keys[sdkkeys.KeyHash(hash)] = k
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("loading SDK keys: %w", err)
+	}
+	old := s.current.Load()
+	s.current.Store(&state{snapshots: old.snapshots, keys: keys})
+	return nil
+}
+
+// swap builds the next state from the current one and stores it.
+func (s *Store) swap(change func(old, next *state)) {
+	s.write.Lock()
+	defer s.write.Unlock()
+	old := s.current.Load()
+	next := &state{snapshots: old.snapshots, keys: old.keys}
+	change(old, next)
+	s.current.Store(next)
+}
+
+// build reads one environment's snapshot, or nil if it no longer serves. The
+// version and the flags are read in one REPEATABLE READ transaction, so the
+// body always matches the version (and so the ETag) it is labelled with.
+func (s *Store) build(ctx context.Context, id uuid.UUID) (*Snapshot, error) {
+	var snap *Snapshot
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly},
+		func(tx pgx.Tx) error {
+			var err error
+			snap, err = buildIn(ctx, tx, id)
+			return err
+		})
+	if err != nil {
+		return nil, fmt.Errorf("loading environment %s: %w", id, err)
+	}
+	return snap, nil
+}
+
+func buildIn(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*Snapshot, error) {
+	var envKey string
+	snap := &Snapshot{EnvironmentID: id, Flags: map[string]Flag{}}
+	err := tx.QueryRow(ctx,
+		`SELECT e.key, e.version FROM environments e JOIN projects p ON p.id = e.project_id
+		  WHERE e.id = $1 AND p.archived_at IS NULL`, id).Scan(&envKey, &snap.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT f.key, f.type, v.value FROM flags f JOIN flag_values v ON v.flag_id = f.id
+		  WHERE v.environment_id = $1 AND f.archived_at IS NULL`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var f Flag
+		if err := rows.Scan(&k, &f.Type, &f.Value); err != nil {
+			return nil, err
+		}
+		snap.Flags[k] = f
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	snap.ETag = strconv.Quote(fmt.Sprintf("%s-%d", id, snap.Version))
+	snap.Body, err = json.Marshal(struct {
+		Environment string          `json:"environment"`
+		Version     int64           `json:"version"`
+		Flags       map[string]Flag `json:"flags"`
+	}{envKey, snap.Version, snap.Flags})
+	if err != nil {
+		return nil, err
+	}
+	return snap, nil
+}

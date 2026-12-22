@@ -9,14 +9,26 @@ import (
 	"mime"
 	"net/http"
 
+	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/auth"
+	"github.com/biganashvili/toggler/internal/flags"
+	"github.com/biganashvili/toggler/internal/sdkkeys"
 )
 
 const maxBodyBytes = 1 << 20
 
+// Services are the domain services the API exposes.
+type Services struct {
+	Auth    *auth.Service
+	Flags   *flags.Service
+	SDKKeys *sdkkeys.Service
+}
+
 // Handler serves /api/v1.
 type Handler struct {
 	auth         *auth.Service
+	flags        *flags.Service
+	sdkKeys      *sdkkeys.Service
 	logger       *slog.Logger
 	limits       limits
 	secureCookie bool
@@ -26,12 +38,20 @@ type Handler struct {
 
 // New returns the /api/v1 handler. secureCookie sets the session cookie's
 // Secure flag.
-func New(authSvc *auth.Service, logger *slog.Logger, secureCookie bool) *Handler {
-	h := &Handler{auth: authSvc, logger: logger, limits: newLimits(), secureCookie: secureCookie, mux: http.NewServeMux()}
+func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
+	h := &Handler{
+		auth: svc.Auth, flags: svc.Flags, sdkKeys: svc.SDKKeys,
+		logger: logger, limits: newLimits(), secureCookie: secureCookie, mux: http.NewServeMux(),
+	}
 	h.mux.HandleFunc("POST /api/v1/setup", h.setup)
 	h.mux.HandleFunc("POST /api/v1/auth/login", h.login)
 	h.mux.HandleFunc("POST /api/v1/auth/logout", h.logout)
 	h.mux.Handle("GET /api/v1/me", h.requireUser(h.me))
+	h.mux.Handle("POST /api/v1/projects", h.requireUser(h.createProject))
+	h.mux.Handle("POST /api/v1/projects/{project}/environments", h.requireUser(h.createEnvironment))
+	h.mux.Handle("POST /api/v1/projects/{project}/flags", h.requireUser(h.createFlag))
+	h.mux.Handle("POST /api/v1/projects/{project}/environments/{env}/sdk-keys", h.requireAdmin(h.createSDKKey))
+	h.mux.Handle("DELETE /api/v1/projects/{project}/environments/{env}/sdk-keys/{id}", h.requireAdmin(h.revokeSDKKey))
 	h.handler = h.limitPerIP(problemForUnrouted(h.mux))
 	return h
 }
@@ -104,12 +124,15 @@ func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 // fail maps a service error to a problem response.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
-	var invalid *auth.InvalidInputError
+	var invalid *apperr.InvalidError
+	var conflict *apperr.ConflictError
 	switch {
 	case errors.As(err, &invalid):
 		WriteProblem(w, http.StatusUnprocessableEntity, invalid.Error())
-	case errors.Is(err, auth.ErrAlreadySetUp):
-		WriteProblem(w, http.StatusConflict, err.Error())
+	case errors.As(err, &conflict):
+		WriteProblem(w, http.StatusConflict, conflict.Error())
+	case errors.Is(err, apperr.ErrNotFound):
+		WriteProblem(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, auth.ErrBadCredentials), errors.Is(err, auth.ErrNoSession):
 		WriteProblem(w, http.StatusUnauthorized, err.Error())
 	default:

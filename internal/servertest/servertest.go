@@ -51,8 +51,18 @@ func Main(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "servertest: building the server failed:", err)
 		os.Exit(1)
 	}
+	if err := loadContract(); err != nil {
+		fmt.Fprintln(os.Stderr, "servertest:", err)
+		os.Exit(1)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
+	if code == 0 && fullRun() {
+		if missing := unexercised(); len(missing) > 0 {
+			fmt.Fprintf(os.Stderr, "servertest: OpenAPI operations no test exercised:\n  %s\n", strings.Join(missing, "\n  "))
+			code = 1
+		}
+	}
 	os.Exit(code)
 }
 
@@ -342,4 +352,25 @@ func (e Env) With(key, value string) Env {
 	}
 	c[key] = value
 	return c
+}
+
+// CutOffDatabase stops anyone from connecting to databaseURL's database and
+// ends the connections already open, as if Postgres had gone away. The
+// database is still dropped when the test ends.
+func CutOffDatabase(t testing.TB, databaseURL string) {
+	t.Helper()
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	conn := Connect(t, adminURL(t))
+	ctx := context.Background()
+	if _, err := conn.Exec(ctx, "ALTER DATABASE "+name+" WITH ALLOW_CONNECTIONS false"); err != nil {
+		t.Fatalf("cutting off %s: %v", name, err)
+	}
+	if _, err := conn.Exec(ctx,
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", name); err != nil {
+		t.Fatalf("ending connections to %s: %v", name, err)
+	}
 }

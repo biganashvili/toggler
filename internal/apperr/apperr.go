@@ -1,0 +1,40 @@
+// Package apperr holds the error kinds services return for problems the
+// caller can act on. The API maps each kind to an HTTP status.
+package apperr
+
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrNotFound means a named resource doesn't exist (or isn't visible).
+var ErrNotFound = errors.New("not found")
+
+// NotFound reports that what the caller named doesn't exist.
+func NotFound(what string) error { return fmt.Errorf("%s %w", what, ErrNotFound) }
+
+// InvalidError is input the caller must correct.
+type InvalidError struct{ Field, Problem string }
+
+func (e *InvalidError) Error() string { return e.Field + " " + e.Problem }
+
+// Invalid reports that field has a problem.
+func Invalid(field, problem string) error { return &InvalidError{Field: field, Problem: problem} }
+
+// ConflictError means the request clashes with the current state, e.g. a key
+// that is already taken.
+type ConflictError struct{ Msg string }
+
+func (e *ConflictError) Error() string { return e.Msg }
+
+// Conflict reports a clash with the current state.
+func Conflict(format string, args ...any) error {
+	return &ConflictError{Msg: fmt.Sprintf(format, args...)}
+}
+
+// IsKnown reports whether err is one of this package's kinds.
+func IsKnown(err error) bool {
+	var invalid *InvalidError
+	var conflict *ConflictError
+	return errors.Is(err, ErrNotFound) || errors.As(err, &invalid) || errors.As(err, &conflict)
+}

@@ -69,6 +69,17 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, currentUser(r))
 }
 
+// requireAdmin is requireUser, then 403 for anyone but admins.
+func (h *Handler) requireAdmin(next http.HandlerFunc) http.Handler {
+	return h.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		if currentUser(r).Role != auth.RoleAdmin {
+			WriteProblem(w, http.StatusForbidden, "only admins can do this")
+			return
+		}
+		next(w, r)
+	})
+}
+
 // requireUser answers 401 unless the request carries a valid session.
 func (h *Handler) requireUser(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

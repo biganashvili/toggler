@@ -1,0 +1,259 @@
+// Package flags owns the flag hierarchy: projects, their environments, and
+// flags with one value per environment (PLAN F1, F3).
+package flags
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/tenants"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Type is a flag's value type. It can't change after creation.
+type Type string
+
+// Flag types (PLAN F2). Version one's tracer accepts boolean only; the other
+// types arrive with value editing (#4).
+const (
+	Boolean Type = "boolean"
+	String  Type = "string"
+	Number  Type = "number"
+	Object  Type = "object"
+)
+
+var (
+	// Project and environment keys appear in URLs: short, lower-case.
+	slugKey = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	// Flag keys appear in application code, so camelCase, dots and
+	// underscores are allowed too.
+	flagKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+)
+
+// Project groups environments and flags.
+type Project struct {
+	ID        uuid.UUID `json:"id"`
+	Key       string    `json:"key"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Environment is a place flags are served from, e.g. prod.
+type Environment struct {
+	ID        uuid.UUID `json:"id"`
+	Key       string    `json:"key"`
+	Name      string    `json:"name"`
+	SortOrder int       `json:"sort_order"`
+	Version   int64     `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Flag is defined once per project, with a value per environment.
+type Flag struct {
+	ID          uuid.UUID                  `json:"id"`
+	Key         string                     `json:"key"`
+	Name        string                     `json:"name"`
+	Description string                     `json:"description"`
+	Type        Type                       `json:"type"`
+	Values      map[string]json.RawMessage `json:"values"` // by environment key
+	CreatedAt   time.Time                  `json:"created_at"`
+}
+
+// NewFlag is what's needed to create a flag.
+type NewFlag struct {
+	Key, Name, Description string
+	Type                   Type
+	Value                  json.RawMessage // initial value for every environment
+}
+
+// ChangeFunc is told which environments' served flags changed, after the
+// change has committed.
+type ChangeFunc func(ctx context.Context, environmentIDs []uuid.UUID)
+
+// Service manages one tenant's projects, environments and flags.
+type Service struct {
+	pool    *pgxpool.Pool
+	tenant  tenants.Tenant
+	changed ChangeFunc
+}
+
+// NewService returns a Service. changed is called after every change to what
+// an environment serves.
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc) *Service {
+	return &Service{pool: pool, tenant: tenant, changed: changed}
+}
+
+// CreateProject creates an empty project.
+func (s *Service) CreateProject(ctx context.Context, key, name string) (Project, error) {
+	if err := validSlugKey(key); err != nil {
+		return Project{}, err
+	}
+	p := Project{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(name, key)}
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO projects (id, tenant_id, key, name) VALUES ($1, $2, $3, $4) RETURNING created_at`,
+		p.ID, s.tenant.ID, p.Key, p.Name).Scan(&p.CreatedAt)
+	if isUniqueViolation(err) {
+		return Project{}, apperr.Conflict("a project with key %q already exists", key)
+	}
+	if err != nil {
+		return Project{}, fmt.Errorf("creating project: %w", err)
+	}
+	return p, nil
+}
+
+// CreateEnvironment adds an environment to a project, after the existing
+// ones. Every flag gets the value it has in the project's first environment.
+func (s *Service) CreateEnvironment(ctx context.Context, projectKey, key, name string) (Environment, error) {
+	if err := validSlugKey(key); err != nil {
+		return Environment{}, err
+	}
+	e := Environment{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(name, key), Version: 1}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		projectID, err := s.lockProject(ctx, tx, projectKey)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx,
+			`INSERT INTO environments (id, project_id, key, name, sort_order)
+			 VALUES ($1, $2, $3, $4, (SELECT coalesce(max(sort_order), 0) + 1 FROM environments WHERE project_id = $2))
+			 RETURNING sort_order, created_at`,
+			e.ID, projectID, e.Key, e.Name).Scan(&e.SortOrder, &e.CreatedAt)
+		if isUniqueViolation(err) {
+			return apperr.Conflict("project %q already has an environment %q", projectKey, key)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`INSERT INTO flag_values (flag_id, environment_id, value)
+			 SELECT v.flag_id, $1, v.value
+			   FROM flag_values v
+			   JOIN environments src ON src.id = v.environment_id
+			  WHERE src.id = (SELECT id FROM environments
+			                   WHERE project_id = $2 AND id <> $1
+			                   ORDER BY sort_order LIMIT 1)`,
+			e.ID, projectID)
+		return err
+	})
+	if err != nil {
+		return Environment{}, wrap("creating environment", err)
+	}
+	s.changed(ctx, []uuid.UUID{e.ID})
+	return e, nil
+}
+
+// CreateFlag creates a flag with the same initial value in every environment
+// of the project. It needs no approval, even in protected environments (A7).
+func (s *Service) CreateFlag(ctx context.Context, projectKey string, nf NewFlag) (Flag, error) {
+	if !flagKey.MatchString(nf.Key) {
+		return Flag{}, apperr.Invalid("key", "must be 1-100 letters, digits, dots, dashes or underscores, starting with a letter or digit")
+	}
+	if nf.Type != Boolean {
+		return Flag{}, apperr.Invalid("type", `must be "boolean"`)
+	}
+	var b bool
+	if err := json.Unmarshal(nf.Value, &b); err != nil {
+		return Flag{}, apperr.Invalid("value", "must be true or false for a boolean flag")
+	}
+	value, _ := json.Marshal(b)
+
+	f := Flag{
+		ID: uuid.Must(uuid.NewV7()), Key: nf.Key, Name: nameOr(nf.Name, nf.Key),
+		Description: nf.Description, Type: nf.Type, Values: map[string]json.RawMessage{},
+	}
+	var envIDs []uuid.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		projectID, err := s.lockProject(ctx, tx, projectKey)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx,
+			`INSERT INTO flags (id, project_id, key, type, name, description)
+			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`,
+			f.ID, projectID, f.Key, f.Type, f.Name, f.Description).Scan(&f.CreatedAt)
+		if isUniqueViolation(err) {
+			return apperr.Conflict("project %q already has a flag %q", projectKey, nf.Key)
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx,
+			`UPDATE environments SET version = version + 1 WHERE project_id = $1 RETURNING id, key`, projectID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			var key string
+			if err := rows.Scan(&id, &key); err != nil {
+				return err
+			}
+			envIDs = append(envIDs, id)
+			f.Values[key] = value
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`INSERT INTO flag_values (flag_id, environment_id, value)
+			 SELECT $1, id, $2 FROM environments WHERE project_id = $3`,
+			f.ID, value, projectID)
+		return err
+	})
+	if err != nil {
+		return Flag{}, wrap("creating flag", err)
+	}
+	s.changed(ctx, envIDs)
+	return f, nil
+}
+
+// lockProject finds a project of this tenant by key and locks it, so
+// environment and flag creation in one project don't interleave.
+func (s *Service) lockProject(ctx context.Context, tx pgx.Tx, key string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := tx.QueryRow(ctx,
+		`SELECT id FROM projects WHERE tenant_id = $1 AND key = $2 AND archived_at IS NULL FOR UPDATE`,
+		s.tenant.ID, key).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, apperr.NotFound(fmt.Sprintf("project %q", key))
+	}
+	return id, err
+}
+
+// validSlugKey checks a project or environment key.
+func validSlugKey(key string) error {
+	if !slugKey.MatchString(key) {
+		return apperr.Invalid("key", "must be 1-40 lower-case letters, digits or dashes, starting with a letter or digit")
+	}
+	return nil
+}
+
+func nameOr(name, key string) string {
+	if n := strings.TrimSpace(name); n != "" {
+		return n
+	}
+	return key
+}
+
+func isUniqueViolation(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23505"
+}
+
+// wrap adds context to unexpected errors, leaving apperr kinds as they are.
+func wrap(doing string, err error) error {
+	if apperr.IsKnown(err) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", doing, err)
+}
