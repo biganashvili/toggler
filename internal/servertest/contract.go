@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/pb33f/libopenapi"
 	validator "github.com/pb33f/libopenapi-validator"
@@ -61,6 +62,27 @@ func loadContract() error {
 	contract.validator = v
 	contract.exercised = map[string]bool{}
 	return nil
+}
+
+var contractOnce struct {
+	sync.Once
+	err error
+}
+
+// ContractClient is Client for test packages that don't run the server
+// through Main, such as the conformance fake server's: it loads the spec on
+// first use. Main's check that every operation was exercised doesn't apply.
+func ContractClient(t testing.TB) *http.Client {
+	t.Helper()
+	contractOnce.Do(func() {
+		if contract.model == nil {
+			contractOnce.err = loadContract()
+		}
+	})
+	if contractOnce.err != nil {
+		t.Fatal(contractOnce.err)
+	}
+	return Client()
 }
 
 // Client is the HTTP client tests use to talk to the server. Each response

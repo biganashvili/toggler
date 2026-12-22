@@ -1,0 +1,20 @@
+name: stream-drops
+covers: stream-drops
+description: >
+  A dropped stream is reopened with Last-Event-ID. After three failed
+  reconnects in a row the provider stops trying the stream (it retries
+  only every 5 minutes) and polls instead, so changes still arrive.
+steps:
+  - server: {flags: {new-checkout: {type: boolean, value: false}}}
+  - init: {options: {mode: streaming, pollInterval: 5s}, expect_status: READY}
+  - eventually: {within: 5s, expect: {requests: {/sdk/v1/stream: {count: 1}}}}
+  - server: {drop_streams: true}
+  # The reconnect succeeds: two stream requests, the second resuming.
+  - eventually: {within: 10s, expect: {requests: {/sdk/v1/stream: {count: 2, last_event_id: present}}}}
+  - server: {stream: refuse, drop_streams: true}
+  # Three failed reconnects in a row, then no more stream attempts.
+  - eventually: {within: 30s, expect: {requests: {/sdk/v1/stream: {count: 5}}}}
+  - server: {flags: {new-checkout: {type: boolean, value: true}}}
+  - eventually: {within: 15s, evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}}
+  - wait: 10s
+  - expect: {requests: {/sdk/v1/stream: {count: 5}, /sdk/v1/flags: {count: {min: 2}}}}

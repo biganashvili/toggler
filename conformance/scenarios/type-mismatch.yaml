@@ -1,0 +1,14 @@
+name: type-mismatch
+covers: type-mismatch
+description: Asking for a flag as the wrong type returns the code default with TYPE_MISMATCH.
+steps:
+  - server:
+      flags:
+        max-upload-mb: {type: number, value: 50}
+        banner-text: {type: string, value: Hello}
+        pricing-config: {type: object, value: {tier: pro}}
+  - init: {options: {mode: polling}, expect_status: READY}
+  - evaluate: {flag: max-upload-mb, type: boolean, default: false, value: false, error_code: TYPE_MISMATCH}
+  - evaluate: {flag: banner-text, type: number, default: 7, value: 7, error_code: TYPE_MISMATCH}
+  - evaluate: {flag: pricing-config, type: string, default: none, value: none, error_code: TYPE_MISMATCH}
+  - evaluate: {flag: max-upload-mb, type: number, default: 0, value: 50, reason: STATIC}

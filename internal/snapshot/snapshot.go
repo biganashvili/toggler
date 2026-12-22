@@ -234,14 +234,28 @@ func buildIn(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*Snapshot, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	snap.ETag = strconv.Quote(fmt.Sprintf("%s-%d", id, snap.Version))
-	snap.Body, err = json.Marshal(struct {
+	return New(id, envKey, snap.Version, snap.Flags)
+}
+
+// New builds the snapshot an environment serves at a version, with its
+// ETag and its GET /sdk/v1/flags body (SPEC §4.1).
+func New(envID uuid.UUID, envKey string, version int64, flags map[string]Flag) (*Snapshot, error) {
+	if flags == nil {
+		flags = map[string]Flag{}
+	}
+	body, err := json.Marshal(struct {
 		Environment string          `json:"environment"`
 		Version     int64           `json:"version"`
 		Flags       map[string]Flag `json:"flags"`
-	}{envKey, snap.Version, snap.Flags})
+	}{envKey, version, flags})
 	if err != nil {
 		return nil, err
 	}
-	return snap, nil
+	return &Snapshot{
+		EnvironmentID: envID,
+		Version:       version,
+		ETag:          strconv.Quote(fmt.Sprintf("%s-%d", envID, version)),
+		Body:          body,
+		Flags:         flags,
+	}, nil
 }

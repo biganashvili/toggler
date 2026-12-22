@@ -1,0 +1,19 @@
+name: polling-not-modified
+covers: not-modified
+description: >
+  Polls send If-None-Match. A 304 changes nothing, so repeated 304s emit
+  no change event, and one real change emits exactly one. (The first
+  snapshot makes the provider READY; it is not a change.)
+steps:
+  - server: {flags: {new-checkout: {type: boolean, value: false}}}
+  - init: {options: {mode: polling, pollInterval: 5s}, expect_status: READY}
+  - wait: 11s
+  - expect:
+      requests: {/sdk/v1/flags: {count: {min: 3}, if_none_match: present}}
+      events: {PROVIDER_CONFIGURATION_CHANGED: 0}
+  - server: {flags: {new-checkout: {type: boolean, value: true}}}
+  - eventually: {within: 6s, evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}}
+  - wait: 11s
+  - expect:
+      events: {PROVIDER_CONFIGURATION_CHANGED: 1}
+      changed: [new-checkout]

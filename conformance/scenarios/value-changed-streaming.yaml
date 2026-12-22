@@ -1,0 +1,10 @@
+name: value-changed-streaming
+covers: value-changed
+description: When streaming, a changed value is served within 2 seconds.
+steps:
+  - server: {flags: {new-checkout: {type: boolean, value: false}}}
+  - init: {options: {mode: streaming}, expect_status: READY}
+  - eventually: {within: 5s, expect: {requests: {/sdk/v1/stream: {count: {min: 1}}}}}
+  - server: {flags: {new-checkout: {type: boolean, value: true}}}
+  - eventually: {within: 2s, evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}}
+  - expect: {changed: [new-checkout]}

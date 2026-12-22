@@ -1,0 +1,12 @@
+name: slow-server
+covers: slow-server
+description: A slow or hanging server never slows evaluation, which is in-process.
+steps:
+  - server: {flags: {new-checkout: {type: boolean, value: true}}}
+  - init: {options: {mode: polling, pollInterval: 5s, requestTimeout: 2s}, expect_status: READY}
+  - server: {latency: 3s}
+  - wait: 6s
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC, max_latency: 50ms}
+  - server: {latency: hang}
+  - wait: 6s
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC, max_latency: 50ms}

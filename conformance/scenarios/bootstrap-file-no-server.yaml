@@ -1,0 +1,13 @@
+name: bootstrap-file-no-server
+covers: bootstrap
+description: >
+  A bootstrap given as a file path works like one given as an object: the
+  provider is READY at once and serves the file's values with no server.
+steps:
+  - server: {sdk: down}
+  - init:
+      options: {mode: polling, pollInterval: 5s}
+      bootstrap: {max-upload-mb: {type: number, value: 25}}
+      bootstrap_file: true
+      expect_status: READY
+  - evaluate: {flag: max-upload-mb, type: number, default: 0, value: 25, reason: STATIC}

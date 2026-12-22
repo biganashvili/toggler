@@ -232,6 +232,7 @@ Every provider implements the OpenFeature provider interface and **must** pass t
 | `bootstrap` | none: a snapshot JSON (file path or object, same format as §4.1) |
 | `usageReporting` | `true`; flush interval 60s |
 | `requestTimeout` | 10s |
+| `staleAfter` | 5m: how long without a successful fetch before `PROVIDER_STALE` (§7.2.5) |
 
 ### 7.2 Behavior
 1. **Init:** load the bootstrap if given, which makes the provider READY immediately, then start fetching. Without a bootstrap, READY comes on the first successful snapshot. `initialize()` never fails because the network is down; it resolves with the provider still NOT_READY and keeps retrying in the background (OpenFeature `PROVIDER_ERROR` event, then `PROVIDER_READY` once it gets a snapshot).

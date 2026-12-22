@@ -1,0 +1,17 @@
+name: usage-counts
+covers: usage
+description: >
+  Evaluations are counted per flag and sent as a SPEC §4.3 usage report;
+  shutdown() flushes them.
+steps:
+  - server:
+      flags:
+        new-checkout: {type: boolean, value: true}
+        max-upload-mb: {type: number, value: 50}
+  - init: {options: {mode: polling, usageReporting: true}, expect_status: READY}
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}
+  - evaluate: {flag: max-upload-mb, type: number, default: 0, value: 50, reason: STATIC}
+  - shutdown: true
+  - expect: {usage: {flags: {new-checkout: 3, max-upload-mb: 1}}}
