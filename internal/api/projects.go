@@ -3,6 +3,8 @@ package api
 import (
 	"net/http"
 
+	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/flags"
 )
 
@@ -76,14 +78,24 @@ func (h *Handler) listEnvironments(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) editEnvironment(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name     *string `json:"name"`
-		Position *int    `json:"position"`
+		Name              *string `json:"name"`
+		Position          *int    `json:"position"`
+		Protected         *bool   `json:"protected"`
+		RequiredApprovals *int    `json:"required_approvals"`
 	}
 	if !h.decode(w, r, &in) {
 		return
 	}
-	e, err := h.flags.EditEnvironment(r.Context(), actor(r), r.PathValue("project"), r.PathValue("env"),
-		flags.EnvironmentEdit{Name: in.Name, Position: in.Position})
+	edit := flags.EnvironmentEdit{
+		Name: in.Name, Position: in.Position, Protected: in.Protected, RequiredApprovals: in.RequiredApprovals,
+	}
+	// Members may rename and reorder; protection settings are admin only
+	// (SPEC §5 Permissions).
+	if edit.ChangesProtection() && currentUser(r).Role != auth.RoleAdmin {
+		h.fail(w, r, apperr.Forbidden("only admins can change protection settings"))
+		return
+	}
+	e, err := h.flags.EditEnvironment(r.Context(), actor(r), r.PathValue("project"), r.PathValue("env"), edit)
 	if err != nil {
 		h.fail(w, r, err)
 		return

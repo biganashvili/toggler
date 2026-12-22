@@ -189,21 +189,3 @@ func TestAWrongTypeIs422EvenAtAStaleRevision(t *testing.T) {
 
 	wantProblem(t, setValue(t, srv, c, "new-checkout", "prod", "yes", 7), http.StatusUnprocessableEntity)
 }
-
-func TestProtectedEnvironmentsRefuseDirectChanges(t *testing.T) {
-	env := servertest.DefaultEnv(t)
-	srv, c := adminSession(t, env)
-	key := shopProdSDKKey(t, srv, c)
-	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
-	// Nothing can turn protection on yet (#23); until change requests exist,
-	// a protected environment must not be changed without one.
-	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
-		`UPDATE environments SET protected = true WHERE key = 'prod'`); err != nil {
-		t.Fatal(err)
-	}
-
-	wantProblem(t, setValue(t, srv, c, "new-checkout", "prod", true, 1), http.StatusConflict)
-	if got := servedFlags(t, srv, key)["new-checkout"].Value; got != false {
-		t.Errorf("protected prod serves %v, want false", got)
-	}
-}

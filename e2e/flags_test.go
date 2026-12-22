@@ -150,12 +150,9 @@ func TestArchiveAndRestoreAreRefusedInAProjectWithAProtectedEnvironment(t *testi
 	createFlag(t, srv, c, "new-checkout", false)
 	createFlag(t, srv, c, "old-banner", "Sale")
 	wantStatus(t, flagAction(t, srv, c, "old-banner", "archive"), http.StatusOK)
-	// Nothing can turn protection on yet (#6); until change requests exist
-	// (#24), archive and restore there must not skip approval.
-	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
-		`UPDATE environments SET protected = true WHERE key = 'prod'`); err != nil {
-		t.Fatal(err)
-	}
+	// Until change requests cover them (#24), archive and restore in a
+	// project with a protected environment must not skip approval.
+	protect(t, srv, c, "prod", 1)
 
 	wantProblem(t, flagAction(t, srv, c, "new-checkout", "archive"), http.StatusConflict)
 	wantProblem(t, flagAction(t, srv, c, "old-banner", "restore"), http.StatusConflict)

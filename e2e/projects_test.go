@@ -180,7 +180,7 @@ func TestEnvironmentsCanBeRenamedAndReordered(t *testing.T) {
 	wantProblem(t, patch("dev", map[string]any{"position": 0}), http.StatusUnprocessableEntity)
 	wantProblem(t, patch("dev", map[string]any{"position": 4}), http.StatusUnprocessableEntity)
 	wantProblem(t, patch("dev", map[string]any{"name": ""}), http.StatusUnprocessableEntity)
-	wantProblem(t, patch("dev", map[string]any{"protected": true}), http.StatusBadRequest)
+	wantProblem(t, patch("dev", map[string]any{"key": "development"}), http.StatusBadRequest)
 	wantProblem(t, patch("nope", map[string]any{"name": "x"}), http.StatusNotFound)
 }
 
