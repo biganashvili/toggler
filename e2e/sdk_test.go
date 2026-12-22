@@ -31,7 +31,7 @@ func mustCreate(t *testing.T, srv *servertest.Server, c *http.Cookie, path strin
 
 // shopProd creates project "shop" with environment "prod" and returns an SDK
 // key for prod.
-func shopProd(t *testing.T, srv *servertest.Server, c *http.Cookie) string {
+func shopProdSDKKey(t *testing.T, srv *servertest.Server, c *http.Cookie) string {
 	t.Helper()
 	mustCreate(t, srv, c, "/api/v1/projects", map[string]any{"key": "shop", "name": "Shop"})
 	mustCreate(t, srv, c, "/api/v1/projects/shop/environments", map[string]any{"key": "prod", "name": "Production"})
@@ -73,7 +73,7 @@ func fetchFlags(t *testing.T, srv *servertest.Server, sdkKey, ifNoneMatch string
 
 func TestAFlagReachesTheSDK(t *testing.T) {
 	srv, c := adminSession(t, servertest.DefaultEnv(t))
-	key := shopProd(t, srv, c)
+	key := shopProdSDKKey(t, srv, c)
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags",
 		map[string]any{"key": "new-checkout", "name": "New checkout", "type": "boolean", "value": true})
 
@@ -98,7 +98,7 @@ func TestAFlagReachesTheSDK(t *testing.T) {
 
 func TestUnchangedFlagsGet304AndAChangeGetsANewETag(t *testing.T) {
 	srv, c := adminSession(t, servertest.DefaultEnv(t))
-	key := shopProd(t, srv, c)
+	key := shopProdSDKKey(t, srv, c)
 
 	first := fetchFlags(t, srv, key, "")
 	if first.Status != http.StatusOK || first.ETag == "" || first.Header.Get("Cache-Control") != "no-cache" {
@@ -120,7 +120,7 @@ func TestUnchangedFlagsGet304AndAChangeGetsANewETag(t *testing.T) {
 
 func TestUnknownAndRevokedKeysGet401(t *testing.T) {
 	srv, c := adminSession(t, servertest.DefaultEnv(t))
-	key := shopProd(t, srv, c)
+	key := shopProdSDKKey(t, srv, c)
 	other := mustCreate(t, srv, c, "/api/v1/projects/shop/environments/prod/sdk-keys", nil)
 	otherKey, _ := other.Body["key"].(string)
 
@@ -144,7 +144,7 @@ func TestUnknownAndRevokedKeysGet401(t *testing.T) {
 func TestSDKKeysAreStoredOnlyAsSHA256Hashes(t *testing.T) {
 	env := servertest.DefaultEnv(t)
 	srv, c := adminSession(t, env)
-	key := shopProd(t, srv, c)
+	key := shopProdSDKKey(t, srv, c)
 
 	var hash []byte
 	var prefix string
@@ -165,7 +165,7 @@ func TestSDKKeysAreStoredOnlyAsSHA256Hashes(t *testing.T) {
 func TestSnapshotsAreLoadedAtBoot(t *testing.T) {
 	env := servertest.DefaultEnv(t)
 	srv, c := adminSession(t, env)
-	key := shopProd(t, srv, c)
+	key := shopProdSDKKey(t, srv, c)
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": true})
 	before := fetchFlags(t, srv, key, "")
 	srv.Stop(t)
@@ -182,7 +182,7 @@ func TestSnapshotsAreLoadedAtBoot(t *testing.T) {
 func TestSDKServesWithoutPostgres(t *testing.T) {
 	env := servertest.DefaultEnv(t)
 	srv, c := adminSession(t, env)
-	key := shopProd(t, srv, c)
+	key := shopProdSDKKey(t, srv, c)
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": true})
 	before := fetchFlags(t, srv, key, "")
 

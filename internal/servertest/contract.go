@@ -2,7 +2,6 @@ package servertest
 
 import (
 	"bytes"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -133,13 +132,5 @@ func fullRun() bool {
 	return true
 }
 
-func describe(errs any) string {
-	var b strings.Builder
-	switch es := errs.(type) {
-	case []error:
-		return errors.Join(es...).Error()
-	default:
-		fmt.Fprintf(&b, "%v", es)
-	}
-	return b.String()
-}
+// describe formats validation errors for a failure message.
+func describe(errs any) string { return fmt.Sprintf("%v", errs) }

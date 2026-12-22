@@ -24,11 +24,14 @@ const keyPrefix = "ffs_"
 // displayLen is how much of a key is kept in the clear, for the UI.
 const displayLen = len(keyPrefix) + 4
 
-// Hash is how keys are stored and looked up.
-func Hash(key string) [32]byte { return sha256.Sum256([]byte(key)) }
+// KeyHash is the SHA-256 of an SDK key: how keys are stored and looked up.
+type KeyHash [sha256.Size]byte
 
-// Created is a new SDK key. Key is the only time the plain key is available.
-type Created struct {
+// Hash returns key's KeyHash.
+func Hash(key string) KeyHash { return sha256.Sum256([]byte(key)) }
+
+// IssuedKey is a new SDK key. Key is the only time the plain key is available.
+type IssuedKey struct {
 	ID        uuid.UUID `json:"id"`
 	Prefix    string    `json:"prefix"`
 	Key       string    `json:"key"`
@@ -51,23 +54,23 @@ func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc) *
 }
 
 // Create issues a new key for an environment.
-func (s *Service) Create(ctx context.Context, projectKey, envKey string) (Created, error) {
+func (s *Service) Create(ctx context.Context, projectKey, envKey string) (IssuedKey, error) {
 	envID, err := s.environmentID(ctx, projectKey, envKey)
 	if err != nil {
-		return Created{}, err
+		return IssuedKey{}, err
 	}
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
-		return Created{}, err
+		return IssuedKey{}, err
 	}
 	key := keyPrefix + base64.RawURLEncoding.EncodeToString(secret)
-	c := Created{ID: uuid.Must(uuid.NewV7()), Prefix: key[:displayLen], Key: key}
+	c := IssuedKey{ID: uuid.Must(uuid.NewV7()), Prefix: key[:displayLen], Key: key}
 	h := Hash(key)
 	err = s.pool.QueryRow(ctx,
 		`INSERT INTO sdk_keys (id, environment_id, prefix, key_hash) VALUES ($1, $2, $3, $4) RETURNING created_at`,
 		c.ID, envID, c.Prefix, h[:]).Scan(&c.CreatedAt)
 	if err != nil {
-		return Created{}, fmt.Errorf("creating SDK key: %w", err)
+		return IssuedKey{}, fmt.Errorf("creating SDK key: %w", err)
 	}
 	s.changed(ctx)
 	return c, nil

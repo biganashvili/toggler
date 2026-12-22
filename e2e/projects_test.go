@@ -10,7 +10,7 @@ import (
 
 func TestCreatingProjectsEnvironmentsAndFlagsRejectsBadRequests(t *testing.T) {
 	srv, c := adminSession(t, servertest.DefaultEnv(t))
-	shopProd(t, srv, c)
+	shopProdSDKKey(t, srv, c)
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": true})
 
 	cases := []struct {
@@ -50,7 +50,7 @@ func TestCreatingRequiresASession(t *testing.T) {
 
 func TestANewEnvironmentStartsWithTheFirstEnvironmentsValues(t *testing.T) {
 	srv, c := adminSession(t, servertest.DefaultEnv(t))
-	shopProd(t, srv, c)
+	shopProdSDKKey(t, srv, c)
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": true})
 
 	mustCreate(t, srv, c, "/api/v1/projects/shop/environments", map[string]any{"key": "staging"})

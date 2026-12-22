@@ -31,3 +31,10 @@ func (e *ConflictError) Error() string { return e.Msg }
 func Conflict(format string, args ...any) error {
 	return &ConflictError{Msg: fmt.Sprintf(format, args...)}
 }
+
+// IsKnown reports whether err is one of this package's kinds.
+func IsKnown(err error) bool {
+	var invalid *InvalidError
+	var conflict *ConflictError
+	return errors.Is(err, ErrNotFound) || errors.As(err, &invalid) || errors.As(err, &conflict)
+}

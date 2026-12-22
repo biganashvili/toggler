@@ -94,8 +94,8 @@ func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc) *
 
 // CreateProject creates an empty project.
 func (s *Service) CreateProject(ctx context.Context, key, name string) (Project, error) {
-	if !slugKey.MatchString(key) {
-		return Project{}, apperr.Invalid("key", "must be 1-40 lower-case letters, digits or dashes, starting with a letter or digit")
+	if err := validSlugKey(key); err != nil {
+		return Project{}, err
 	}
 	p := Project{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(name, key)}
 	err := s.pool.QueryRow(ctx,
@@ -113,8 +113,8 @@ func (s *Service) CreateProject(ctx context.Context, key, name string) (Project,
 // CreateEnvironment adds an environment to a project, after the existing
 // ones. Every flag gets the value it has in the project's first environment.
 func (s *Service) CreateEnvironment(ctx context.Context, projectKey, key, name string) (Environment, error) {
-	if !slugKey.MatchString(key) {
-		return Environment{}, apperr.Invalid("key", "must be 1-40 lower-case letters, digits or dashes, starting with a letter or digit")
+	if err := validSlugKey(key); err != nil {
+		return Environment{}, err
 	}
 	e := Environment{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(name, key), Version: 1}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -191,6 +191,7 @@ func (s *Service) CreateFlag(ctx context.Context, projectKey string, nf NewFlag)
 		if err != nil {
 			return err
 		}
+		defer rows.Close()
 		for rows.Next() {
 			var id uuid.UUID
 			var key string
@@ -229,6 +230,14 @@ func (s *Service) lockProject(ctx context.Context, tx pgx.Tx, key string) (uuid.
 	return id, err
 }
 
+// validSlugKey checks a project or environment key.
+func validSlugKey(key string) error {
+	if !slugKey.MatchString(key) {
+		return apperr.Invalid("key", "must be 1-40 lower-case letters, digits or dashes, starting with a letter or digit")
+	}
+	return nil
+}
+
 func nameOr(name, key string) string {
 	if n := strings.TrimSpace(name); n != "" {
 		return n
@@ -243,9 +252,7 @@ func isUniqueViolation(err error) bool {
 
 // wrap adds context to unexpected errors, leaving apperr kinds as they are.
 func wrap(doing string, err error) error {
-	var invalid *apperr.InvalidError
-	var conflict *apperr.ConflictError
-	if errors.Is(err, apperr.ErrNotFound) || errors.As(err, &invalid) || errors.As(err, &conflict) {
+	if apperr.IsKnown(err) {
 		return err
 	}
 	return fmt.Errorf("%s: %w", doing, err)
