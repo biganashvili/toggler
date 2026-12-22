@@ -56,7 +56,7 @@ func (h *Handler) createFlag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listFlags(w http.ResponseWriter, r *http.Request) {
-	q := flags.FlagQuery{Limit: flags.DefaultLimit, Cursor: r.URL.Query().Get("cursor")}
+	q := flags.FlagQuery{Cursor: r.URL.Query().Get("cursor")}
 	var err error
 	if q.Archived, err = boolParam(r, "archived", false); err != nil {
 		h.fail(w, r, err)

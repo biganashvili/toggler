@@ -186,16 +186,25 @@ func TestArchiveAndRestoreAreVersionedAuditedAndNotifiedInEveryEnvironment(t *te
 	}
 }
 
-func TestEditingAndDeletingAreAudited(t *testing.T) {
+func TestEditingAndDeletingAreAuditedButServeNothingNew(t *testing.T) {
 	env := servertest.DefaultEnv(t)
 	srv, c := adminSession(t, env)
-	shopProdSDKKey(t, srv, c)
+	key := shopProdSDKKey(t, srv, c)
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
 	path := "/api/v1/projects/shop/flags/new-checkout"
 
+	version := snapshotVersion(t, srv, key)
 	wantStatus(t, call(t, srv.URL, "PATCH", path, map[string]any{"name": "New checkout"}, c), http.StatusOK)
+	wantStatus(t, call(t, srv.URL, "PATCH", path, map[string]any{"name": "New checkout"}, c), http.StatusOK) // no change
+	if v := snapshotVersion(t, srv, key); v != version {
+		t.Errorf("editing moved the snapshot version %d → %d", version, v)
+	}
 	wantStatus(t, flagAction(t, srv, c, "new-checkout", "archive"), http.StatusOK)
+	version = snapshotVersion(t, srv, key)
 	wantStatus(t, call(t, srv.URL, "DELETE", path, nil, c), http.StatusNoContent)
+	if v := snapshotVersion(t, srv, key); v != version {
+		t.Errorf("deleting an archived flag moved the snapshot version %d → %d", version, v)
+	}
 
 	edits := auditRows(t, env["DATABASE_URL"], "flag.updated")
 	if len(edits) != 1 || string(edits[0].Before) != `{"name": "new-checkout", "description": ""}` ||

@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/biganashvili/toggler/internal/apperr"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -40,22 +38,26 @@ func (s *Service) ListFlags(ctx context.Context, projectKey string, q FlagQuery)
 	if err != nil {
 		return FlagPage{}, err
 	}
-	projectID, err := s.projectID(ctx, projectKey)
-	if err != nil {
-		return FlagPage{}, err
-	}
 	rows, err := s.pool.Query(ctx, flagSelect+`
-		  WHERE f.project_id = $1 AND (f.archived_at IS NOT NULL) = $2 AND f.key > $3
+		  JOIN projects p ON p.id = f.project_id
+		  WHERE p.tenant_id = $5 AND p.key = $1 AND p.archived_at IS NULL AND (f.archived_at IS NOT NULL) = $2 AND f.key > $3
 		  GROUP BY f.id
 		  ORDER BY f.key
 		  LIMIT $4`,
-		projectID, q.Archived, after, q.Limit+1)
+		projectKey, q.Archived, after, q.Limit+1, s.tenant.ID)
 	if err != nil {
 		return FlagPage{}, wrap("listing flags", err)
 	}
 	items, err := pgx.CollectRows(rows, scanFlag)
 	if err != nil {
 		return FlagPage{}, wrap("listing flags", err)
+	}
+	if len(items) == 0 {
+		// An empty page is either a project with no such flags or no
+		// project at all; only the second is a 404.
+		if err := s.projectExists(ctx, projectKey); err != nil {
+			return FlagPage{}, wrap("listing flags", err)
+		}
 	}
 	page := FlagPage{Items: items}
 	if len(items) > q.Limit {
@@ -85,16 +87,16 @@ func scanFlag(row pgx.CollectableRow) (Flag, error) {
 	return f, json.Unmarshal(values, &f.Values)
 }
 
-// projectID finds a project of this tenant that is in use, by key.
-func (s *Service) projectID(ctx context.Context, key string) (uuid.UUID, error) {
-	var id uuid.UUID
+// projectExists reports NotFound unless this tenant has the project in use.
+func (s *Service) projectExists(ctx context.Context, key string) error {
+	var exists bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT id FROM projects WHERE tenant_id = $1 AND key = $2 AND archived_at IS NULL`,
-		s.tenant.ID, key).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, apperr.NotFound(fmt.Sprintf("project %q", key))
+		`SELECT EXISTS (SELECT 1 FROM projects WHERE tenant_id = $1 AND key = $2 AND archived_at IS NULL)`,
+		s.tenant.ID, key).Scan(&exists)
+	if err == nil && !exists {
+		err = apperr.NotFound(fmt.Sprintf("project %q", key))
 	}
-	return id, err
+	return err
 }
 
 // Cursors are opaque to clients: the last key of the page, encoded.

@@ -436,7 +436,7 @@ paths:
         "409":
           description: >
             The value changed since expected_revision (the problem carries
-            `current`), or the environment is protected. Changes to protected
+            `current`), the flag is archived, or the environment is protected. Changes to protected
             environments will go through change requests; until those exist
             they are refused.
           content:

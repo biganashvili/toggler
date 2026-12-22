@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/biganashvili/toggler/internal/servertest"
 )
@@ -119,7 +120,7 @@ func TestArchivingStopsServingAFlagAndRestoringBringsBackItsValues(t *testing.T)
 	if keys, _, _ := listFlags(t, srv, c, "?archived=true"); !reflect.DeepEqual(keys, []string{"new-checkout"}) {
 		t.Errorf("listed archived %v, want new-checkout", keys)
 	}
-	wantProblem(t, setValue(t, srv, c, "new-checkout", "prod", false, 2), http.StatusNotFound)
+	wantProblem(t, setValue(t, srv, c, "new-checkout", "prod", false, 2), http.StatusConflict)
 
 	r = flagAction(t, srv, c, "new-checkout", "restore")
 	wantStatus(t, r, http.StatusOK)
@@ -205,4 +206,37 @@ func TestAFlagCanBeDeletedOnlyOnceArchived(t *testing.T) {
 	}
 	// The key is free again.
 	createFlag(t, srv, c, "new-checkout", true)
+}
+
+func TestAValueChangeRacingAnArchiveWaitsAndIsRefused(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, c := adminSession(t, env)
+	shopProdSDKKey(t, srv, c)
+	createFlag(t, srv, c, "new-checkout", false)
+
+	// Play an archive that has changed the flag but not yet committed.
+	ctx := context.Background()
+	tx, err := servertest.Connect(t, env["DATABASE_URL"]).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE flags SET archived_at = now() WHERE key = 'new-checkout'`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan response)
+	go func() { done <- setValue(t, srv, c, "new-checkout", "prod", true, 1) }()
+	select {
+	case r := <-done:
+		t.Fatalf("the value change finished (%d) while an archive held the flag", r.Status)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	wantProblem(t, <-done, http.StatusConflict)
+	r := call(t, srv.URL, "GET", "/api/v1/projects/shop/flags/new-checkout", nil, c)
+	if got := r.Body["values"]; !reflect.DeepEqual(got, map[string]any{"prod": false}) {
+		t.Errorf("values after the race = %v, want prod still false", got)
+	}
 }
