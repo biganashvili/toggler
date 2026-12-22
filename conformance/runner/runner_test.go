@@ -24,20 +24,25 @@ type stub struct {
 	inits     int
 	events    []runner.Event
 
-	wrongValue  bool          // evaluations return the default
-	slow        time.Duration // evaluations take this long
+	options     map[string]any // the latest init's options
+	wrongValue  bool           // evaluations return the default
+	slow        time.Duration  // evaluations take this long
 	usageOnStop map[string]int64
+	extraEvents []runner.Event // reported after PROVIDER_READY
 }
 
 func (s *stub) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /init", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ BaseURL string }
+		var in struct {
+			BaseURL string
+			Options map[string]any
+		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		s.mu.Lock()
-		s.baseURL, s.inits = in.BaseURL, s.inits+1
+		s.baseURL, s.inits, s.options = in.BaseURL, s.inits+1, in.Options
 		// /init starts a fresh provider: events count from here.
-		s.events = []runner.Event{{Type: "PROVIDER_READY"}}
+		s.events = append([]runner.Event{{Type: "PROVIDER_READY"}}, s.extraEvents...)
 		s.mu.Unlock()
 		writeJSON(w, map[string]any{"status": "READY"})
 	})
@@ -284,9 +289,83 @@ func TestMalformedScenariosAreRejected(t *testing.T) {
 		"two things at once":   "name: x\ncovers: usage\nsteps: [{wait: 1s, shutdown: true}]",
 		"provider before init": "name: x\ncovers: usage\nsteps: [{evaluate: {flag: f, type: boolean, default: false, value: false}}]",
 		"bad flag type":        "name: x\ncovers: usage\nsteps: [{server: {flags: {f: {type: date, value: 1}}}}]",
+		"bad server mode":      "name: x\ncovers: usage\nsteps: [{server: {sdk: sideways}}]",
+		"bad header check":     "name: x\ncovers: usage\nsteps: [{expect: {requests: {/sdk/v1/flags: {count: 1, last_event_id: \"7\"}}}}]",
+		"changed before init":  "name: x\ncovers: usage\nsteps: [{eventually: {within: 1s, expect: {changed: [f]}}}]",
 	} {
 		if _, err := runner.Parse([]byte(y)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestChangedMustNameExactlyTheChangedFlags(t *testing.T) {
+	scenario := `
+name: x
+covers: value-changed
+steps:
+  - init: {}
+  - expect: {changed: [a]}
+`
+	adapterWith := func(changed ...string) *stub {
+		return &stub{extraEvents: []runner.Event{{Type: "PROVIDER_CONFIGURATION_CHANGED", FlagsChanged: changed}}}
+	}
+	if o := runWith(t, adapterWith("a"), scenario)[0]; !o.Passed {
+		t.Errorf("exactly a: %s", o.Failure)
+	}
+	if o := runWith(t, adapterWith("a", "b"), scenario)[0]; o.Passed || !strings.Contains(o.Failure, "want exactly [a]") {
+		t.Errorf("a and b: %+v", o)
+	}
+}
+
+func TestBootstrapGoesAsAnObjectOrAsAFile(t *testing.T) {
+	for _, asFile := range []bool{false, true} {
+		s := &stub{}
+		y := `
+name: x
+covers: bootstrap
+steps:
+  - init: {bootstrap: {f: {type: number, value: 25}}, bootstrap_file: ` + map[bool]string{false: "false", true: "true"}[asFile] + `}
+`
+		if o := runWith(t, s, y)[0]; !o.Passed {
+			t.Fatalf("%s", o.Failure)
+		}
+		key, other := "bootstrap", "bootstrapFile"
+		if asFile {
+			key, other = other, key
+		}
+		snap, _ := s.options[key].(map[string]any)
+		flags, _ := snap["flags"].(map[string]any)
+		f, _ := flags["f"].(map[string]any)
+		if snap["environment"] != fakeserver.Environment || f["value"] != 25.0 || s.options[other] != nil {
+			t.Errorf("as file %v: options %v", asFile, s.options)
+		}
+	}
+}
+
+func TestAProviderInitialisedAgainAfterAShutdownStepIsShutDownToo(t *testing.T) {
+	s := &stub{}
+
+	o := runWith(t, s, `
+name: x
+covers: usage
+steps:
+  - init: {}
+  - shutdown: true
+  - init: {}
+`)[0]
+
+	if !o.Passed || s.shutdowns != 2 {
+		t.Errorf("passed %v, %d shutdowns; want 2 (%s)", o.Passed, s.shutdowns, o.Failure)
+	}
+}
+
+func TestAShutdownStepIsTheOnlyShutdown(t *testing.T) {
+	s := &stub{}
+
+	o := runWith(t, s, "name: x\ncovers: usage\nsteps: [{init: {}}, {shutdown: true}]")[0]
+
+	if !o.Passed || s.shutdowns != 1 {
+		t.Errorf("passed %v, %d shutdowns; want 1 (%s)", o.Passed, s.shutdowns, o.Failure)
 	}
 }

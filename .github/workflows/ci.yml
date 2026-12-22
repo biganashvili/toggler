@@ -64,6 +64,7 @@ jobs:
   # The conformance suite image that provider repositories run in CI
   # (conformance/README.md). Built on every run; published from main.
   conformance-image:
+    needs: [lint, test] # never publish an image from a failing commit
     runs-on: ubuntu-latest
     permissions:
       contents: read

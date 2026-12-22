@@ -1,11 +1,9 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"reflect"
 	"sort"
@@ -58,11 +56,10 @@ func Run(ctx context.Context, cfg Config, scenarios []Scenario) []Outcome {
 }
 
 type scenarioRun struct {
-	cfg      Config
-	adapter  adapter
-	control  *http.Client
-	initDone bool
-	shutDown bool
+	cfg     Config
+	adapter adapter
+	control *http.Client
+	running bool // a provider was initialised and not yet shut down
 }
 
 func run(ctx context.Context, cfg Config, sc Scenario) (err error) {
@@ -75,10 +72,14 @@ func run(ctx context.Context, cfg Config, sc Scenario) (err error) {
 		return fmt.Errorf("resetting the fake server: %w", err)
 	}
 	defer func() {
-		if r.initDone && !r.shutDown {
-			if serr := r.adapter.shutdown(ctx); serr != nil && err == nil {
-				err = fmt.Errorf("shutting the provider down after the last step: %w", serr)
-			}
+		if !r.running {
+			return
+		}
+		// Even when the run was cancelled, give the provider its shutdown.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.StepTimeout)
+		defer cancel()
+		if serr := r.adapter.shutdown(sctx); serr != nil && err == nil {
+			err = fmt.Errorf("shutting the provider down after the last step: %w", serr)
 		}
 	}()
 	for i, st := range sc.Steps {
@@ -128,14 +129,18 @@ func (r *scenarioRun) step(ctx context.Context, st Step) error {
 			return ctx.Err()
 		}
 	default:
-		r.shutDown = true
+		r.running = false
 		return r.adapter.shutdown(ctx)
 	}
 }
 
 func (r *scenarioRun) server(ctx context.Context, s *ServerStep) error {
 	if s.Flags != nil {
-		if err := r.controlCall(ctx, "PUT", "/control/snapshot", map[string]any{"flags": s.Flags}, nil); err != nil {
+		flags, err := encodeFlags(s.Flags)
+		if err != nil {
+			return err
+		}
+		if err := r.controlCall(ctx, "PUT", "/control/snapshot", map[string]any{"flags": flags}, nil); err != nil {
 			return err
 		}
 	}
@@ -157,14 +162,18 @@ func (r *scenarioRun) init(ctx context.Context, in *InitStep) error {
 		options[k] = v
 	}
 	if in.Bootstrap != nil {
-		raw, err := snapshotJSON(in.Bootstrap)
+		raw, err := bootstrapSnapshot(in.Bootstrap)
 		if err != nil {
 			return err
 		}
-		options["bootstrap"] = raw
+		if in.BootstrapFile {
+			options["bootstrapFile"] = raw
+		} else {
+			options["bootstrap"] = raw
+		}
 	}
 	status, err := r.adapter.init(ctx, r.cfg.ServerURL, fakeserver.SDKKey, options)
-	r.initDone = true
+	r.running = true
 	if err != nil {
 		return err
 	}
@@ -240,9 +249,13 @@ func (r *scenarioRun) expect(ctx context.Context, e *Expect) error {
 				problems = append(problems, fmt.Sprintf("%d %s events, want %s", counts[typ], typ, want))
 			}
 		}
-		for _, k := range e.Changed {
-			if !changed[k] {
-				problems = append(problems, fmt.Sprintf("no PROVIDER_CONFIGURATION_CHANGED named %q", k))
+		if len(e.Changed) > 0 {
+			want := map[string]bool{}
+			for _, k := range e.Changed {
+				want[k] = true
+			}
+			if !reflect.DeepEqual(changed, want) {
+				problems = append(problems, fmt.Sprintf("change events named %v, want exactly %v", sortedKeys(changed), sortedKeys(want)))
 			}
 		}
 	}
@@ -266,10 +279,10 @@ func (r *scenarioRun) expect(ctx context.Context, e *Expect) error {
 			if len(matching) > 0 {
 				latest = matching[len(matching)-1]
 			}
-			if want.LastEventID == "present" && latest.LastEventID == "" {
+			if want.LastEventID == Present && latest.LastEventID == "" {
 				problems = append(problems, fmt.Sprintf("the latest request to %s sent no Last-Event-ID", p))
 			}
-			if want.IfNoneMatch == "present" && latest.IfNoneMatch == "" {
+			if want.IfNoneMatch == Present && latest.IfNoneMatch == "" {
 				problems = append(problems, fmt.Sprintf("the latest request to %s sent no If-None-Match", p))
 			}
 		}
@@ -321,31 +334,7 @@ func (r *scenarioRun) eventually(ctx context.Context, e *Eventually) error {
 }
 
 func (r *scenarioRun) controlCall(ctx context.Context, method, path string, in, out any) error {
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, r.cfg.Server.ControlURL()+path, body)
-	if err != nil {
-		return err
-	}
-	resp, err := r.control.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("fake server %s %s answered %d: %s", method, path, resp.StatusCode, raw)
-	}
-	if out != nil {
-		return json.Unmarshal(raw, out)
-	}
-	return nil
+	return jsonCall(ctx, r.control, "fake server", method, r.cfg.Server.ControlURL()+path, in, out)
 }
 
 func sortedKeys[V any](m map[string]V) []string {

@@ -66,6 +66,11 @@ func (a adapter) shutdown(ctx context.Context) error {
 }
 
 func (a adapter) call(ctx context.Context, method, path string, in, out any) error {
+	return jsonCall(ctx, a.client, "adapter", method, a.base+path, in, out)
+}
+
+// jsonCall sends in as JSON and decodes a 2xx answer into out.
+func jsonCall(ctx context.Context, client *http.Client, who, method, url string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -74,28 +79,28 @@ func (a adapter) call(ctx context.Context, method, path string, in, out any) err
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, a.base+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := a.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("adapter %s %s: %w", method, path, err)
+		return fmt.Errorf("%s %s %s: %w", who, method, req.URL.Path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("adapter %s %s answered %d: %s", method, path, resp.StatusCode, raw)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("%s %s %s answered %d: %s", who, method, req.URL.Path, resp.StatusCode, raw)
 	}
-	if out == nil {
+	if out == nil || len(raw) == 0 {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("adapter %s %s: %w in %s", method, path, err, raw)
+		return fmt.Errorf("%s %s %s: %w in %s", who, method, req.URL.Path, err, raw)
 	}
 	return nil
 }

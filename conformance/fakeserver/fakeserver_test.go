@@ -260,3 +260,19 @@ func decodeInto(t *testing.T, raw []byte, v any) {
 		t.Fatalf("%v: %s", err, raw)
 	}
 }
+
+func TestTheVersionNeverGoesBackEvenAfterAReset(t *testing.T) {
+	s := start(t)
+	control(t, s, "PUT", "/control/snapshot", map[string]any{"flags": pricing})
+	before := fetch(t, s, fakeserver.SDKKey, "")
+
+	control(t, s, "POST", "/control/reset", nil)
+	after := fetch(t, s, fakeserver.SDKKey, before.Header.Get("ETag"))
+
+	var b, a struct{ Version int }
+	decodeInto(t, before.Body, &b)
+	decodeInto(t, after.Body, &a)
+	if after.Status != http.StatusOK || a.Version <= b.Version {
+		t.Errorf("version %d before the reset, %d after (status %d); it must keep rising", b.Version, a.Version, after.Status)
+	}
+}

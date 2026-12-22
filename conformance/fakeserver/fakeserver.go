@@ -6,6 +6,7 @@
 package fakeserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,13 +30,17 @@ const (
 	Environment = "conformance"
 )
 
-var environmentID = uuid.MustParse("01000000-0000-7000-8000-00000000c0f0")
+// EnvironmentID is the served environment's ID, as in its ETags.
+var EnvironmentID = uuid.MustParse("01000000-0000-7000-8000-00000000c0f0")
 
-// SDK port states.
+// Mode values.
 const (
-	Up           = "up"           // serves normally
-	Down         = "down"         // the port refuses connections
-	Unauthorized = "unauthorized" // every SDK request gets 401
+	Up           = "up"           // SDK port or streams: serving normally
+	Down         = "down"         // SDK port: refuses connections
+	Unauthorized = "unauthorized" // SDK port: every request gets 401
+	Refuse       = "refuse"       // streams: /sdk/v1/stream answers 503
+	Hang         = "hang"         // latency: never answer
+	NoLatency    = "0s"
 )
 
 // Mode is how the SDK port behaves. Zero fields in an update leave the
@@ -61,7 +66,8 @@ type Server struct {
 	control *http.Server
 	ctlURL  string
 
-	mu       sync.Mutex
+	modeMu   sync.Mutex // serializes mode changes, which may reopen the port
+	mu       sync.Mutex // guards everything below
 	snap     *snapshot.Snapshot
 	mode     Mode
 	changed  chan struct{} // closed and replaced whenever snapshot or mode changes
@@ -78,8 +84,9 @@ const heartbeat = 25 * time.Second
 // controlAddr. Either may use port 0; the SDK port keeps the port it got
 // across down and up.
 func Start(sdkAddr, controlAddr string) (*Server, error) {
-	s := &Server{changed: make(chan struct{}), streams: map[chan struct{}]struct{}{}}
-	s.reset()
+	s := &Server{changed: make(chan struct{}), streams: map[chan struct{}]struct{}{},
+		mode: Mode{SDK: Up, Latency: NoLatency, Stream: Up}}
+	s.resetLocked()
 	ln, err := listen(sdkAddr)
 	if err != nil {
 		return nil, err
@@ -129,17 +136,20 @@ func (s *Server) serveSDK(ln net.Listener) {
 	go func() { _ = srv.Serve(ln) }()
 }
 
-// reset restores the starting state: no flags at version 1, serving
-// normally, nothing recorded. The caller holds no lock or holds s.mu.
-func (s *Server) reset() {
-	s.snap = mustSnapshot(1, nil)
-	s.mode = Mode{SDK: Up, Latency: "0s", Stream: Up}
+// resetLocked empties the snapshot and the records. The version keeps
+// increasing, so a provider never sees it go backwards. Holds s.mu.
+func (s *Server) resetLocked() {
+	version := int64(1)
+	if s.snap != nil {
+		version = s.snap.Version + 1
+	}
+	s.snap = mustSnapshot(version, nil)
 	s.requests = nil
 	s.usage = nil
 }
 
 func mustSnapshot(version int64, flags map[string]snapshot.Flag) *snapshot.Snapshot {
-	snap, err := snapshot.New(environmentID, Environment, version, flags)
+	snap, err := snapshot.New(EnvironmentID, Environment, version, flags)
 	if err != nil {
 		panic(err) // flags are raw JSON already checked by the decoder
 	}
@@ -181,7 +191,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request) bool {
 		s.mu.Lock()
 		mode, changed := s.mode, s.changed
 		s.mu.Unlock()
-		if mode.Latency == "hang" {
+		if mode.Latency == Hang {
 			select {
 			case <-changed: // the mode may have changed; look again
 				continue
@@ -238,7 +248,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	if s.mode.Stream != Up {
+	if s.mode.Stream == Refuse {
 		s.mu.Unlock()
 		problem(w, http.StatusServiceUnavailable, "streaming refused by the conformance scenario")
 		return
@@ -308,11 +318,14 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var report UsageReport
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&report); err != nil || report.Flags == nil ||
-		report.WindowStart.IsZero() || report.WindowEnd.IsZero() || report.WindowEnd.Before(report.WindowStart) {
-		problem(w, http.StatusBadRequest, fmt.Sprintf("not a usage report (SPEC §4.3): %v", err))
+	if err := dec.Decode(&report); err != nil {
+		problem(w, http.StatusBadRequest, "not a usage report (SPEC §4.3): "+err.Error())
+		return
+	}
+	if report.Flags == nil || report.WindowStart.IsZero() || report.WindowEnd.IsZero() || report.WindowEnd.Before(report.WindowStart) {
+		problem(w, http.StatusBadRequest, "a usage report needs window_start ≤ window_end and flags (SPEC §4.3)")
 		return
 	}
 	s.mu.Lock()
@@ -382,13 +395,13 @@ func (s *Server) controlRoutes() http.Handler {
 		reply(w, append([]json.RawMessage{}, s.usage...))
 	})
 	mux.HandleFunc("POST /control/reset", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.setMode(Mode{SDK: Up, Latency: "0s", Stream: Up}); err != nil {
+		if err := s.setMode(Mode{SDK: Up, Latency: NoLatency, Stream: Up}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		s.mu.Lock()
 		s.dropStreamsLocked()
-		s.reset()
+		s.resetLocked()
 		s.notifyLocked()
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
@@ -396,39 +409,58 @@ func (s *Server) controlRoutes() http.Handler {
 	return mux
 }
 
-// setMode applies a mode update, opening or closing the SDK port as needed.
-func (s *Server) setMode(in Mode) error {
+// ValidMode checks a mode update's values.
+func ValidMode(in Mode) error {
 	switch in.SDK {
 	case "", Up, Down, Unauthorized:
 	default:
 		return fmt.Errorf("sdk must be up, down or unauthorized, not %q", in.SDK)
 	}
 	switch in.Stream {
-	case "", Up, "refuse":
+	case "", Up, Refuse:
 	default:
-		return fmt.Errorf(`stream must be up or "refuse", not %q`, in.Stream)
+		return fmt.Errorf("stream must be up or refuse, not %q", in.Stream)
 	}
-	if in.Latency != "" && in.Latency != "hang" {
+	if in.Latency != "" && in.Latency != Hang {
 		if d, err := time.ParseDuration(in.Latency); err != nil || d < 0 {
-			return fmt.Errorf(`latency must be a duration such as "2s", or "hang"; got %q`, in.Latency)
+			return fmt.Errorf(`latency must be a duration such as "2s", or hang; got %q`, in.Latency)
 		}
 	}
+	return nil
+}
 
+// setMode applies a mode update, opening or closing the SDK port as needed.
+func (s *Server) setMode(in Mode) error {
+	if err := ValidMode(in); err != nil {
+		return err
+	}
+	s.modeMu.Lock()
+	defer s.modeMu.Unlock()
+
+	// Close or reopen the port without holding s.mu, which every request
+	// takes: reopening may wait for the OS to release the port.
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if in.SDK == Down && s.sdk != nil {
-		srv := s.sdk
+	running := s.sdk
+	if in.SDK == Down {
 		s.sdk = nil
 		s.dropStreamsLocked()
-		_ = srv.Close() // closes the listener and every open connection
 	}
-	if in.SDK != "" && in.SDK != Down && s.sdk == nil {
+	s.mu.Unlock()
+	if in.SDK == Down && running != nil {
+		_ = running.Close() // closes the listener and every open connection
+	}
+	if in.SDK != "" && in.SDK != Down && running == nil {
 		ln, err := listenAgain(s.sdkAddr)
 		if err != nil {
 			return fmt.Errorf("reopening the SDK port: %w", err)
 		}
+		s.mu.Lock()
 		s.serveSDK(ln)
+		s.mu.Unlock()
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if in.SDK != "" {
 		s.mode.SDK = in.SDK
 	}

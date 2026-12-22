@@ -6,7 +6,7 @@ Every Toggler OpenFeature provider must pass this suite in CI, which keeps Go, N
 - **Fake server** (`fakeserver/`): answers `/sdk/v1/flags`, `/sdk/v1/stream` and `/sdk/v1/usage` exactly like the real server, using the same snapshot encoding. A control API lets scenarios change what it serves and how it fails.
 - **Runner** (`runner/`, `cmd/toggler-conformance`): runs each scenario against your provider through a small **test adapter** you write in the provider's language.
 
-Each scenario starts with a reset fake server and a fresh provider. A run takes about two minutes, because the timings are real: for example, the poll interval can't go below 5s.
+Each scenario starts with a reset fake server, whose version still only goes up, and a fresh provider. A run takes about two minutes, because the timings are real: for example, the poll interval can't go below 5s.
 
 ## Running it in a provider's CI
 
@@ -65,6 +65,7 @@ The adapter is a small HTTP server around one provider. It needs only the langua
 | `mode` | `polling` or `streaming` |
 | `pollInterval` | default 30s, minimum 5s |
 | `bootstrap` | a snapshot object in the GET /sdk/v1/flags format |
+| `bootstrapFile` | the same snapshot object, which the **adapter** writes to a temporary file and passes to the provider as the bootstrap file path |
 | `usageReporting` | `true` or `false` |
 | `requestTimeout` | default 10s |
 | `staleAfter` | how long without a successful fetch before `PROVIDER_STALE`; default 5m |
@@ -87,9 +88,9 @@ steps:                               # each step does exactly one thing
 | Step | What it does |
 |---|---|
 | `server` | Changes the fake server. `flags` replaces the snapshot and bumps the version. `sdk` is `up`, `down` (the port refuses connections) or `unauthorized` (every request gets 401). `latency` is a duration such as `"3s"`, `"hang"` or `"0s"`. `stream` is `up` or `refuse` (503). `drop_streams: true` closes open streams. |
-| `init` | `POST /init`. `options` and `bootstrap` (flags) go to the provider. `expect_status` checks the status `initialize()` resolved with. |
+| `init` | `POST /init`. `options` and `bootstrap` (flags) go to the provider; with `bootstrap_file: true` the bootstrap goes as `options.bootstrapFile`. `expect_status` checks the status `initialize()` resolved with. |
 | `evaluate` | `POST /evaluate`. It checks `value` (compared as JSON), `error_code` (empty means none), `reason` if given, and `max_latency` if given. |
-| `expect` | Checks `status`; `events` counts by type (a number, or `{min, max}`); `changed`, the flag keys named by change events; `requests` to a path, with `count` and optionally `last_event_id: present` or `if_none_match: present`; and `usage`, the summed usage report totals (`{}` means no reports). |
+| `expect` | Checks `status`; `events` counts by type (a number, or `{min, max}`); `changed`, exactly the flag keys change events named, together; `requests` to a path, with `count` and optionally `last_event_id: present` or `if_none_match: present`; and `usage`, the summed usage report totals (`{}` means no reports). |
 | `eventually` | Retries one `evaluate` or `expect` every 100ms until it passes, or fails after `within`. |
 | `wait` | Waits a duration. |
 | `shutdown` | `POST /shutdown`. After the last step the runner shuts the provider down anyway. |

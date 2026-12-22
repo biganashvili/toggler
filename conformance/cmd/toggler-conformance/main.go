@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"slices"
@@ -36,7 +37,7 @@ const usage = `usage:
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		say(stderr, "%s", usage)
+		printf(stderr, "%s", usage)
 		return 2
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -52,44 +53,52 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	scenarios, err := runner.Load(conformance.Scenarios, "scenarios")
 	if err != nil {
-		sayln(stderr, err)
+		println(stderr, err)
 		return 1
 	}
 
 	switch args[0] {
 	case "list":
 		for _, sc := range scenarios {
-			say(stdout, "%-28s %s\n", sc.Name, runner.Cases[sc.Covers])
+			printf(stdout, "%-28s %s\n", sc.Name, runner.Cases[sc.Covers])
 		}
 		return 0
 
 	case "serve":
 		srv, err := fakeserver.Start(*sdkAddr, *controlAddr)
 		if err != nil {
-			sayln(stderr, err)
+			println(stderr, err)
 			return 1
 		}
 		defer srv.Close()
-		say(stdout, "fake server: SDK API %s, control API %s (SDK key %s)\n", srv.SDKURL(), srv.ControlURL(), fakeserver.SDKKey)
+		printf(stdout, "fake server: SDK API %s, control API %s (SDK key %s)\n", srv.SDKURL(), srv.ControlURL(), fakeserver.SDKKey)
 		<-ctx.Done()
 		return 0
 
 	case "run":
 		if *adapterURL == "" {
-			sayln(stderr, "run needs --adapter")
+			println(stderr, "run needs --adapter")
 			return 2
 		}
 		if *only != "" {
-			names := strings.Split(*only, ",")
-			scenarios = slices.DeleteFunc(scenarios, func(sc runner.Scenario) bool { return !slices.Contains(names, sc.Name) })
-			if len(scenarios) != len(names) {
-				say(stderr, "--only names %d scenarios but %d exist; see toggler-conformance list\n", len(names), len(scenarios))
+			wanted := map[string]bool{}
+			for _, n := range strings.Split(*only, ",") {
+				if n = strings.TrimSpace(n); n != "" {
+					wanted[n] = true
+				}
+			}
+			scenarios = slices.DeleteFunc(scenarios, func(sc runner.Scenario) bool { return !wanted[sc.Name] })
+			for _, sc := range scenarios {
+				delete(wanted, sc.Name)
+			}
+			if len(wanted) > 0 {
+				printf(stderr, "--only names unknown scenarios %v; see toggler-conformance list\n", slices.Sorted(maps.Keys(wanted)))
 				return 2
 			}
 		}
 		srv, err := fakeserver.Start(*sdkAddr, *controlAddr)
 		if err != nil {
-			sayln(stderr, err)
+			println(stderr, err)
 			return 1
 		}
 		defer srv.Close()
@@ -100,25 +109,25 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			if !o.Passed {
 				verdict, failed = "FAIL", failed+1
 			}
-			say(stdout, "%s  %-28s %6s\n", verdict, o.Scenario, o.Took.Round(100*time.Millisecond))
+			printf(stdout, "%s  %-28s %6s\n", verdict, o.Scenario, o.Took.Round(100*time.Millisecond))
 			if !o.Passed {
-				say(stdout, "      %s\n", o.Failure)
+				printf(stdout, "      %s\n", o.Failure)
 			}
 		}
-		say(stdout, "\n%d of %d scenarios passed\n", len(outcomes)-failed, len(outcomes))
+		printf(stdout, "\n%d of %d scenarios passed\n", len(outcomes)-failed, len(outcomes))
 		if failed > 0 {
 			return 1
 		}
 		return 0
 
 	default:
-		say(stderr, "%s", usage)
+		printf(stderr, "%s", usage)
 		return 2
 	}
 }
 
-// say and sayln print to the console; there is nothing useful to do if
-// that fails.
-func say(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
+// printf and println write to the console; there is nothing useful to do
+// if that fails.
+func printf(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 
-func sayln(w io.Writer, args ...any) { _, _ = fmt.Fprintln(w, args...) }
+func println(w io.Writer, args ...any) { _, _ = fmt.Fprintln(w, args...) }

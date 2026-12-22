@@ -14,8 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/biganashvili/toggler/conformance/fakeserver"
+	"github.com/biganashvili/toggler/internal/snapshot"
 	"gopkg.in/yaml.v3"
 )
+
+// Present, as an expected header value, means "sent, with any value".
+const Present = "present"
 
 // Cases are the behaviours SPEC §7.3 requires the suite to cover. Every
 // scenario names the case it covers, and every case needs a scenario.
@@ -69,9 +74,13 @@ type Flag struct {
 
 // InitStep creates the provider and initialises it.
 type InitStep struct {
-	Options      map[string]any  `yaml:"options,omitempty"`   // SPEC §7.1 options, durations as "5s"
-	Bootstrap    map[string]Flag `yaml:"bootstrap,omitempty"` // flags of a bootstrap snapshot
-	ExpectStatus string          `yaml:"expect_status,omitempty"`
+	Options   map[string]any  `yaml:"options,omitempty"`   // SPEC §7.1 options, durations as "5s"
+	Bootstrap map[string]Flag `yaml:"bootstrap,omitempty"` // flags of a bootstrap snapshot
+	// BootstrapFile passes the bootstrap as a file (options.bootstrapFile),
+	// which the adapter writes and gives the provider as a path, instead of
+	// as an object (options.bootstrap).
+	BootstrapFile bool   `yaml:"bootstrap_file,omitempty"`
+	ExpectStatus  string `yaml:"expect_status,omitempty"`
 }
 
 // Evaluation evaluates one flag and checks the result.
@@ -90,7 +99,7 @@ type Evaluation struct {
 type Expect struct {
 	Status   string               `yaml:"status,omitempty"`
 	Events   map[string]Count     `yaml:"events,omitempty"`   // by event type
-	Changed  []string             `yaml:"changed,omitempty"`  // flag keys some PROVIDER_CONFIGURATION_CHANGED named
+	Changed  []string             `yaml:"changed,omitempty"`  // exactly the flag keys change events named, together
 	Requests map[string]Requested `yaml:"requests,omitempty"` // by path, e.g. /sdk/v1/flags
 	Usage    *UsageExpect         `yaml:"usage,omitempty"`
 }
@@ -98,8 +107,8 @@ type Expect struct {
 // Requested checks the requests made to one path.
 type Requested struct {
 	Count       Count  `yaml:"count"`
-	LastEventID string `yaml:"last_event_id,omitempty"` // "present": the latest request sent one
-	IfNoneMatch string `yaml:"if_none_match,omitempty"` // "present": the latest request sent one
+	LastEventID string `yaml:"last_event_id,omitempty"` // Present: the latest request sent one
+	IfNoneMatch string `yaml:"if_none_match,omitempty"` // Present: the latest request sent one
 }
 
 // UsageExpect checks the usage reports, summed per flag.
@@ -245,10 +254,24 @@ func (sc Scenario) check() error {
 		if st.Init != nil {
 			initialised = true
 		}
+		expect := st.Expect
+		if st.Eventually != nil && st.Eventually.Expect != nil {
+			expect = st.Eventually.Expect
+		}
 		needsProvider := st.Evaluate != nil || st.Shutdown || (st.Eventually != nil && st.Eventually.Evaluate != nil) ||
-			(st.Expect != nil && (st.Expect.Status != "" || len(st.Expect.Events) > 0))
+			(expect != nil && (expect.Status != "" || len(expect.Events) > 0 || len(expect.Changed) > 0))
 		if needsProvider && !initialised {
 			add("step %d uses the provider before an init step", i+1)
+		}
+		if expect != nil {
+			for p, r := range expect.Requests {
+				if (r.LastEventID != "" && r.LastEventID != Present) || (r.IfNoneMatch != "" && r.IfNoneMatch != Present) {
+					add("step %d: requests to %s can only expect headers to be %q", i+1, p, Present)
+				}
+			}
+		}
+		if st.Init != nil && st.Init.BootstrapFile && st.Init.Bootstrap == nil {
+			add("step %d: bootstrap_file needs bootstrap", i+1)
 		}
 		if st.Eventually != nil && (st.Eventually.Within <= 0 || (st.Eventually.Evaluate == nil) == (st.Eventually.Expect == nil)) {
 			add("step %d: eventually needs within and exactly one of evaluate or expect", i+1)
@@ -259,6 +282,9 @@ func (sc Scenario) check() error {
 			}
 		}
 		if st.Server != nil {
+			if err := fakeserver.ValidMode(fakeserver.Mode{SDK: st.Server.SDK, Latency: st.Server.Latency, Stream: st.Server.Stream}); err != nil {
+				add("step %d: %v", i+1, err)
+			}
 			for k, f := range st.Server.Flags {
 				if !validType(f.Type) {
 					add("step %d: flag %q has type %q", i+1, k, f.Type)
@@ -287,8 +313,29 @@ func validType(t string) bool {
 	return false
 }
 
-// snapshotJSON renders flags as a full GET /sdk/v1/flags body, for a
-// bootstrap.
-func snapshotJSON(flags map[string]Flag) (json.RawMessage, error) {
-	return json.Marshal(map[string]any{"environment": "conformance", "version": 0, "flags": flags})
+// bootstrapSnapshot renders flags as a GET /sdk/v1/flags body, with the
+// server's own encoding.
+func bootstrapSnapshot(flags map[string]Flag) (json.RawMessage, error) {
+	encoded, err := encodeFlags(flags)
+	if err != nil {
+		return nil, err
+	}
+	snap, err := snapshot.New(fakeserver.EnvironmentID, fakeserver.Environment, 0, encoded)
+	if err != nil {
+		return nil, err
+	}
+	return snap.Body, nil
+}
+
+// encodeFlags turns scenario flags into served flags.
+func encodeFlags(flags map[string]Flag) (map[string]snapshot.Flag, error) {
+	out := make(map[string]snapshot.Flag, len(flags))
+	for k, f := range flags {
+		v, err := json.Marshal(f.Value)
+		if err != nil {
+			return nil, fmt.Errorf("flag %q: %w", k, err)
+		}
+		out[k] = snapshot.Flag{Type: f.Type, Value: v}
+	}
+	return out, nil
 }
