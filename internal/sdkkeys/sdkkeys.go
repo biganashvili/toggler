@@ -13,6 +13,7 @@ import (
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/biganashvili/toggler/internal/notify"
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -81,7 +82,7 @@ func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey
 		}); err != nil {
 			return err
 		}
-		return notifyKeysChanged(ctx, tx)
+		return notify.KeysChangedNow(ctx, tx)
 	})
 	if err != nil {
 		return IssuedKey{}, wrap("creating SDK key", err)
@@ -116,23 +117,13 @@ func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey
 		}); err != nil {
 			return err
 		}
-		return notifyKeysChanged(ctx, tx)
+		return notify.KeysChangedNow(ctx, tx)
 	})
 	if err != nil {
 		return wrap("revoking SDK key", err)
 	}
 	s.changed(ctx)
 	return nil
-}
-
-// KeysChangedChannel is notified, in the same transaction, whenever the set
-// of valid SDK keys changes. Keys carry no version, so every server copy
-// rereads them all (and again at each version check).
-const KeysChangedChannel = "sdk_keys_changed"
-
-func notifyKeysChanged(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, `SELECT pg_notify($1, '')`, KeysChangedChannel)
-	return err
 }
 
 // environment finds an environment of this tenant and its project.

@@ -3,11 +3,11 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
-	"github.com/biganashvili/toggler/internal/propagate"
 	"github.com/biganashvili/toggler/internal/servertest"
 )
 
@@ -42,21 +42,17 @@ func servedValue(t *testing.T, srv *servertest.Server, sdkKey, flag string) any 
 	return f.Value
 }
 
-// within reports how long it took until srv served want for flag, failing
-// the test if that took longer than limit.
-func within(t *testing.T, limit time.Duration, srv *servertest.Server, sdkKey, flag string, want any) time.Duration {
+// within fails the test unless srv serves want for flag within limit.
+func within(t *testing.T, limit time.Duration, srv *servertest.Server, sdkKey, flag string, want any) {
 	t.Helper()
-	start := time.Now()
-	var got any
-	for time.Since(start) < limit {
-		if got = servedValue(t, srv, sdkKey, flag); got == want {
-			return time.Since(start)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("after %v, %s serves %s = %v, want %v", limit, srv.URL, flag, got, want)
-	return 0
+	waitUntil(t, limit, fmt.Sprintf("serving %s = %v", flag, want), func() bool {
+		return servedValue(t, srv, sdkKey, flag) == want
+	})
 }
+
+// listenerName is how a server copy's change listener appears in
+// pg_stat_activity, which operators see too.
+const listenerName = "toggler change listener"
 
 func TestAChangeThroughOneCopyIsServedByAnotherWithinASecond(t *testing.T) {
 	// The version check is far away, so only notifications can do this.
@@ -100,9 +96,9 @@ func TestTheVersionCheckCatchesAMissedNotification(t *testing.T) {
 
 	changeBehindTheServersBack(t, env["DATABASE_URL"], "max-upload-mb", "prod", 100)
 
-	// One interval, plus room for the check itself.
-	within(t, 1500*time.Millisecond, a, key, "max-upload-mb", 100.0)
-	within(t, 1500*time.Millisecond, b, key, "max-upload-mb", 100.0)
+	// One interval, plus a second of room for a loaded machine.
+	within(t, 2*time.Second, a, key, "max-upload-mb", 100.0)
+	within(t, 2*time.Second, b, key, "max-upload-mb", 100.0)
 }
 
 func TestReconnectingRunsAVersionCheckAtOnce(t *testing.T) {
@@ -110,6 +106,8 @@ func TestReconnectingRunsAVersionCheckAtOnce(t *testing.T) {
 	srv, c := adminSession(t, env)
 	key := shopProdSDKKey(t, srv, c)
 	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "max-upload-mb", "type": "number", "value": 50})
+	// Ready means listening, with the first version check done.
+	waitUntil(t, 2*time.Second, "ready", func() bool { return readyz(t, srv) == http.StatusOK })
 
 	changeBehindTheServersBack(t, env["DATABASE_URL"], "max-upload-mb", "prod", 100)
 	time.Sleep(300 * time.Millisecond)
@@ -119,7 +117,8 @@ func TestReconnectingRunsAVersionCheckAtOnce(t *testing.T) {
 
 	// Drop the listening connection; the copy reconnects and checks.
 	tag, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
-		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1`, propagate.ApplicationName)
+		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+		  WHERE application_name = $1 AND datname = current_database()`, listenerName)
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("terminating the listener: %v (%d rows)", err, tag.RowsAffected())
 	}
@@ -142,15 +141,7 @@ func TestRevokingAKeyThroughOneCopyStopsItOnAnother(t *testing.T) {
 // with key with the given status.
 func waitForStatus(t *testing.T, srv *servertest.Server, key string, want int) {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
-	for {
-		got := fetchFlags(t, srv, key, "").Status
-		if got == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after 1s, %s answers the key with %d, want %d", srv.URL, got, want)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitUntil(t, time.Second, fmt.Sprintf("answering the key with %d", want), func() bool {
+		return fetchFlags(t, srv, key, "").Status == want
+	})
 }

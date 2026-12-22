@@ -73,6 +73,15 @@ func (s *Store) Lookup(hash sdkkeys.KeyHash, now time.Time) (*Snapshot, bool) {
 	return snap, ok
 }
 
+// Version returns the version of one environment in memory.
+func (s *Store) Version(id uuid.UUID) (int64, bool) {
+	snap, ok := s.current.Load().snapshots[id]
+	if !ok {
+		return 0, false
+	}
+	return snap.Version, true
+}
+
 // Versions returns the version of every environment in memory.
 func (s *Store) Versions() map[uuid.UUID]int64 {
 	st := s.current.Load()

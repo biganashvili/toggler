@@ -12,22 +12,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/biganashvili/toggler/internal/sdkkeys"
+	"github.com/biganashvili/toggler/internal/notify"
 	"github.com/biganashvili/toggler/internal/snapshot"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// EnvChangedChannel carries "<env_id>:<version>" for every change to what an
-// environment serves.
-const EnvChangedChannel = "env_changed"
 
 // ApplicationName names the listening connection in pg_stat_activity.
 const ApplicationName = "toggler change listener"
@@ -61,12 +55,14 @@ func (l *Listener) Ready() bool { return l.synced.Load() }
 func (l *Listener) Run(ctx context.Context) {
 	delay := reconnectFirst
 	for {
-		connected, err := l.session(ctx)
+		synced, err := l.session(ctx)
 		l.synced.Store(false)
 		if ctx.Err() != nil {
 			return
 		}
-		if connected {
+		// Back off from scratch only after a session that got in sync, so
+		// a check that fails every time doesn't reconnect in a tight loop.
+		if synced {
 			delay = reconnectFirst
 		}
 		l.logger.Error("change notifications lost, reconnecting", "err", err, "retry_in", delay.String())
@@ -79,9 +75,9 @@ func (l *Listener) Run(ctx context.Context) {
 	}
 }
 
-// session runs one connection's life. connected reports whether it got as
-// far as listening, so the caller can reset its backoff.
-func (l *Listener) session(ctx context.Context) (connected bool, err error) {
+// session runs one connection's life. synced reports whether it got as far
+// as a successful version check.
+func (l *Listener) session(ctx context.Context) (synced bool, err error) {
 	cfg := l.pool.Config().ConnConfig.Copy()
 	cfg.RuntimeParams["application_name"] = ApplicationName
 	conn, err := pgx.ConnectConfig(ctx, cfg)
@@ -89,14 +85,14 @@ func (l *Listener) session(ctx context.Context) (connected bool, err error) {
 		return false, err
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
-	for _, ch := range []string{EnvChangedChannel, sdkkeys.KeysChangedChannel} {
+	for _, ch := range []string{notify.EnvChanged, notify.KeysChanged} {
 		if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{ch}.Sanitize()); err != nil {
 			return false, err
 		}
 	}
 	// Anything that changed while this copy wasn't listening is found now.
 	if err := l.check(ctx); err != nil {
-		return true, err
+		return false, err
 	}
 	l.synced.Store(true)
 	nextCheck := time.Now().Add(l.interval)
@@ -106,7 +102,12 @@ func (l *Listener) session(ctx context.Context) (connected bool, err error) {
 		cancel()
 		switch {
 		case err == nil:
-			l.handle(ctx, n)
+			// A reload that fails ends the session: reconnecting checks
+			// everything again within moments, instead of serving stale
+			// flags until the next interval.
+			if err := l.handle(ctx, n); err != nil {
+				return true, err
+			}
 		case ctx.Err() != nil:
 			return true, ctx.Err()
 		case errors.Is(err, context.DeadlineExceeded):
@@ -120,27 +121,23 @@ func (l *Listener) session(ctx context.Context) (connected bool, err error) {
 	}
 }
 
-// handle reloads what one notification names. A failed reload is logged; the
-// next version check repairs it.
-func (l *Listener) handle(ctx context.Context, n *pgconn.Notification) {
+// handle reloads what one notification names.
+func (l *Listener) handle(ctx context.Context, n *pgconn.Notification) error {
 	switch n.Channel {
-	case sdkkeys.KeysChangedChannel:
-		if err := l.store.ReloadKeys(ctx); err != nil {
-			l.logger.Error("reloading SDK keys failed", "err", err)
-		}
-	case EnvChangedChannel:
-		id, version, err := parse(n.Payload)
+	case notify.KeysChanged:
+		return l.store.ReloadKeys(ctx)
+	case notify.EnvChanged:
+		id, version, err := notify.ParseEnvChanged(n.Payload)
 		if err != nil {
 			l.logger.Warn("ignoring malformed change notification", "payload", n.Payload, "err", err)
-			return
+			return nil
 		}
-		if cur, ok := l.store.Versions()[id]; ok && cur >= version {
-			return // this copy made the change, or already caught up
+		if cur, ok := l.store.Version(id); ok && cur >= version {
+			return nil // this copy made the change, or already caught up
 		}
-		if err := l.store.ReloadEnvironments(ctx, []uuid.UUID{id}); err != nil {
-			l.logger.Error("reloading snapshot failed", "environment", id, "err", err)
-		}
+		return l.store.ReloadEnvironments(ctx, []uuid.UUID{id})
 	}
+	return nil
 }
 
 // check reloads every environment whose version differs from memory, drops
@@ -177,17 +174,4 @@ func (l *Listener) check(ctx context.Context) error {
 		}
 	}
 	return l.store.ReloadKeys(ctx)
-}
-
-func parse(payload string) (uuid.UUID, int64, error) {
-	idText, versionText, ok := strings.Cut(payload, ":")
-	if !ok {
-		return uuid.Nil, 0, errors.New(`want "<env_id>:<version>"`)
-	}
-	id, err := uuid.Parse(idText)
-	if err != nil {
-		return uuid.Nil, 0, err
-	}
-	version, err := strconv.ParseInt(versionText, 10, 64)
-	return id, version, err
 }

@@ -158,7 +158,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 		}); err != nil {
 			return err
 		}
-		return notify(ctx, tx, []uuid.UUID{e.ID})
+		return notifyNew(ctx, tx, []uuid.UUID{e.ID})
 	})
 	if err != nil {
 		return Environment{}, wrap("creating environment", err)
