@@ -66,11 +66,15 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 	}
 	routes := newRoutes(logger)
 	srv := &http.Server{Handler: logRequests(logger, routes), ReadHeaderTimeout: 10 * time.Second}
+	// Shutdown waits for open requests, and streams never finish on their
+	// own: end them however the server stops.
+	stopStreams := make(chan struct{})
+	srv.RegisterOnShutdown(func() { close(stopStreams) })
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 	logger.Info("listening", "addr", ln.Addr().String())
 
-	go startupWithRetry(ctx, cfg, pool, logger, routes)
+	go startupWithRetry(ctx, cfg, pool, logger, routes, stopStreams)
 
 	code := exitOK
 	select {
@@ -99,10 +103,11 @@ const (
 // startupWithRetry runs startup until it succeeds or ctx ends, so a database
 // that is down or not yet migrated at boot doesn't stop the process. /api/v1
 // answers 503 until then; "started" is logged when it succeeds.
-func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, rt *routes) {
+func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, rt *routes,
+	stopStreams <-chan struct{}) {
 	delay := startupRetryFirst
 	for {
-		h, err := startup(ctx, cfg, pool, logger)
+		h, err := startup(ctx, cfg, pool, logger, stopStreams)
 		if err == nil {
 			go h.changes.Run(ctx)
 			rt.handlers.Store(h)
@@ -131,7 +136,8 @@ type handlers struct {
 
 // startup does the work that must finish before the server is fully started,
 // and returns the handlers that depend on it.
-func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger) (*handlers, error) {
+func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger,
+	stopStreams <-chan struct{}) (*handlers, error) {
 	if cfg.AutoMigrate {
 		if err := migrate.Run(ctx, pool, logger); err != nil {
 			return nil, err
@@ -167,7 +173,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	}
 	return &handlers{
 		api:     api.New(svc, logger, cfg.SecureCookies()),
-		sdk:     sdk.New(store, api.WriteProblem),
+		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, stopStreams),
 		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval),
 	}, nil
 }

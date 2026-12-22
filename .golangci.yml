@@ -19,6 +19,12 @@ linters:
       - path: internal/api/session\.go
         linters: [gosec]
         text: "G124:"
+      # The SDK endpoints write snapshot bodies the server built itself, as
+      # application/json or text/event-stream, never HTML. The request only
+      # picks which snapshot, through its key, so there is no XSS.
+      - path: internal/sdk/(sdk|stream)\.go
+        linters: [gosec]
+        text: "G705:"
 formatters:
   enable:
     - gofmt

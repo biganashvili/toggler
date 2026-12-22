@@ -274,6 +274,7 @@ A fake server (in the main repository, shipped as a Docker image) controlled thr
 | `SESSION_TTL` | `168h` | |
 | `EMERGENCY_WEBHOOK_URL`, `EMERGENCY_WEBHOOK_SECRET` | unset | |
 | `RECONCILE_INTERVAL` | `30s` | version-check interval |
+| `SSE_HEARTBEAT_INTERVAL` | `25s` | `: ping` interval on streams; lower it for proxies that drop idle connections sooner |
 | `USAGE_RETENTION_DAYS` | `90` | |
 | `LOG_LEVEL` | `info` | |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset → tracing off | |

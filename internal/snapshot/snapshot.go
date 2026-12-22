@@ -52,6 +52,7 @@ type Store struct {
 	pool    *pgxpool.Pool
 	current atomic.Pointer[state]
 	write   sync.Mutex // serializes writers; readers never lock
+	subs    subscribers
 }
 
 // NewStore returns an empty Store; call Load before serving.
@@ -136,6 +137,7 @@ func (s *Store) ReloadEnvironments(ctx context.Context, ids []uuid.UUID) error {
 			next.snapshots[snap.EnvironmentID] = snap
 		}
 	})
+	s.wake(ids) // after the swap, so woken streams see the new state
 	return nil
 }
 
@@ -171,6 +173,7 @@ func (s *Store) ReloadKeys(ctx context.Context) error {
 	}
 	old := s.current.Load()
 	s.current.Store(&state{snapshots: old.snapshots, keys: keys})
+	s.wake(nil) // a stream whose key is gone must end
 	return nil
 }
 
