@@ -34,7 +34,7 @@ Other commands:
 
 ## The test adapter protocol
 
-The adapter is a small HTTP server around one provider. It needs only the language's standard HTTP library. Every body is JSON, and every answer is `200` unless the adapter itself is broken.
+The adapter is a small HTTP server around one provider. It needs only the language's standard HTTP library. Every body is JSON, and every answer is `200` unless the adapter itself is broken. The one expected exception: `/init` answers `400` with `{"error"}` for an option the provider doesn't support yet, such as `mode: streaming` before streaming exists. The runner then fails that scenario with the error, so run only the scenarios that apply (`--only`).
 
 | Request | Body | Answer |
 |---|---|---|

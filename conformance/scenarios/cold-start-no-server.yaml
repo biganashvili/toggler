@@ -1,7 +1,7 @@
 name: cold-start-no-server
 covers: cold-start
 description: >
-  With no server, initialize() returns at once and reports the failure:
+  With no server, initialize()'s one attempt fails and it reports that:
   ERROR, with a PROVIDER_ERROR event. Evaluations return the code default
   with PROVIDER_NOT_READY. Once the server appears, the provider becomes
   READY by itself.
