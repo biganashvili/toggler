@@ -1,0 +1,208 @@
+package flags
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Archive stops serving a flag in every environment, keeping its values so
+// Restore can bring it back as it was (PLAN F5).
+func (s *Service) Archive(ctx context.Context, by audit.Actor, projectKey, flagKey string) (Flag, error) {
+	return s.setArchived(ctx, by, projectKey, flagKey, true)
+}
+
+// Restore serves an archived flag again, with the values it had.
+func (s *Service) Restore(ctx context.Context, by audit.Actor, projectKey, flagKey string) (Flag, error) {
+	return s.setArchived(ctx, by, projectKey, flagKey, false)
+}
+
+// setArchived archives or restores a flag. The change, its audit event, and
+// the version bump and notification of every environment happen in one
+// transaction (SPEC §2 Rules).
+func (s *Service) setArchived(ctx context.Context, by audit.Actor, projectKey, flagKey string, archive bool) (Flag, error) {
+	doing, action := "restoring flag", "flag.restored"
+	if archive {
+		doing, action = "archiving flag", "flag.archived"
+	}
+	var (
+		f      Flag
+		envIDs []uuid.UUID
+	)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		projectID, flagID, archived, err := s.lockFlag(ctx, tx, projectKey, flagKey)
+		if err != nil {
+			return err
+		}
+		if archived == archive {
+			if archive {
+				return apperr.Conflict("flag %q is already archived", flagKey)
+			}
+			return apperr.Conflict("flag %q is not archived", flagKey)
+		}
+		// Archiving and restoring change what protected environments
+		// serve, so there they will go through change requests (#24).
+		// Until those exist, refuse rather than skip approval.
+		var protected string
+		err = tx.QueryRow(ctx,
+			`SELECT key FROM environments WHERE project_id = $1 AND protected ORDER BY sort_order LIMIT 1`,
+			projectID).Scan(&protected)
+		if err == nil {
+			return apperr.Conflict("environment %q is protected; archiving and restoring in this project need a change request", protected)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE flags SET archived_at = CASE WHEN $2 THEN now() END WHERE id = $1`, flagID, archive); err != nil {
+			return err
+		}
+		if f, err = readFlag(ctx, tx, flagID); err != nil {
+			return err
+		}
+		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: action, TargetType: "flag", TargetID: flagID, ProjectID: &projectID,
+			Before: map[string]any{"archived": archived}, After: map[string]any{"archived": archive},
+		}); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id FROM environments WHERE project_id = $1`, projectID)
+		if err != nil {
+			return err
+		}
+		if envIDs, err = pgx.CollectRows(rows, pgx.RowTo[uuid.UUID]); err != nil {
+			return err
+		}
+		return bumpAndNotify(ctx, tx, envIDs)
+	})
+	if err != nil {
+		return Flag{}, wrap(doing, err)
+	}
+	s.changed(ctx, envIDs)
+	return f, nil
+}
+
+// lockFlag finds a flag, archived or not, in a project in use, and locks it.
+func (s *Service) lockFlag(ctx context.Context, tx pgx.Tx, projectKey, flagKey string) (projectID, flagID uuid.UUID, archived bool, err error) {
+	return s.findFlag(ctx, tx, projectKey, flagKey, "FOR UPDATE OF f")
+}
+
+// findFlag finds a flag, archived or not, in a project in use; lock is
+// empty or a locking clause.
+func (s *Service) findFlag(ctx context.Context, tx pgx.Tx, projectKey, flagKey, lock string) (projectID, flagID uuid.UUID, archived bool, err error) {
+	err = tx.QueryRow(ctx,
+		`SELECT p.id, f.id, f.archived_at IS NOT NULL
+		   FROM flags f JOIN projects p ON p.id = f.project_id
+		  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL AND f.key = $3 `+lock,
+		s.tenant.ID, projectKey, flagKey).Scan(&projectID, &flagID, &archived)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = apperr.NotFound(fmt.Sprintf("flag %q in project %q", flagKey, projectKey))
+	}
+	return projectID, flagID, archived, err
+}
+
+// readFlag reads one flag with its values.
+func readFlag(ctx context.Context, q pgx.Tx, flagID uuid.UUID) (Flag, error) {
+	rows, err := q.Query(ctx, flagSelect+` WHERE f.id = $1 GROUP BY f.id`, flagID)
+	if err != nil {
+		return Flag{}, err
+	}
+	return pgx.CollectExactlyOneRow(rows, scanFlag)
+}
+
+// FlagEdit changes a flag's name, description or both; nil leaves a field as
+// it is. The key and type never change (PLAN F4).
+type FlagEdit struct {
+	Name, Description *string
+}
+
+// GetFlag returns a flag, archived or not.
+func (s *Service) GetFlag(ctx context.Context, projectKey, flagKey string) (Flag, error) {
+	var f Flag
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		_, flagID, _, err := s.findFlag(ctx, tx, projectKey, flagKey, "")
+		if err != nil {
+			return err
+		}
+		f, err = readFlag(ctx, tx, flagID)
+		return err
+	})
+	if err != nil {
+		return Flag{}, wrap("reading flag", err)
+	}
+	return f, nil
+}
+
+// EditFlag changes a flag's name or description. Neither is served to SDKs,
+// so no environment's version changes.
+func (s *Service) EditFlag(ctx context.Context, by audit.Actor, projectKey, flagKey string, e FlagEdit) (Flag, error) {
+	if e.Name != nil && strings.TrimSpace(*e.Name) == "" {
+		return Flag{}, apperr.Invalid("name", "must not be blank")
+	}
+	var f Flag
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		projectID, flagID, _, err := s.lockFlag(ctx, tx, projectKey, flagKey)
+		if err != nil {
+			return err
+		}
+		before, err := readFlag(ctx, tx, flagID)
+		if err != nil {
+			return err
+		}
+		if e.Name != nil {
+			trimmed := strings.TrimSpace(*e.Name)
+			e.Name = &trimmed
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE flags SET name = coalesce($2, name), description = coalesce($3, description) WHERE id = $1`,
+			flagID, e.Name, e.Description); err != nil {
+			return err
+		}
+		if f, err = readFlag(ctx, tx, flagID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "flag.updated", TargetType: "flag", TargetID: flagID, ProjectID: &projectID,
+			Before: map[string]any{"name": before.Name, "description": before.Description},
+			After:  map[string]any{"name": f.Name, "description": f.Description},
+		})
+	})
+	if err != nil {
+		return Flag{}, wrap("editing flag", err)
+	}
+	return f, nil
+}
+
+// DeleteFlag permanently deletes an archived flag and its values. An
+// archived flag isn't served, so no environment's version changes.
+func (s *Service) DeleteFlag(ctx context.Context, by audit.Actor, projectKey, flagKey string) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		projectID, flagID, archived, err := s.lockFlag(ctx, tx, projectKey, flagKey)
+		if err != nil {
+			return err
+		}
+		if !archived {
+			return apperr.Conflict("flag %q must be archived before it can be deleted", flagKey)
+		}
+		before, err := readFlag(ctx, tx, flagID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM flags WHERE id = $1`, flagID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "flag.deleted", TargetType: "flag", TargetID: flagID, ProjectID: &projectID, Before: before,
+		})
+	})
+	if err != nil {
+		return wrap("deleting flag", err)
+	}
+	return nil
+}

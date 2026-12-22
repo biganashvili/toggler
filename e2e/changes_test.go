@@ -142,3 +142,67 @@ func TestRevokingAKeyTwiceIsAuditedOnce(t *testing.T) {
 		t.Errorf("revoking twice wrote %d audit rows, want 1", len(rows))
 	}
 }
+
+func TestArchiveAndRestoreAreVersionedAuditedAndNotifiedInEveryEnvironment(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, c := adminSession(t, env)
+	mustCreate(t, srv, c, "/api/v1/projects", map[string]any{"key": "shop"})
+	prod := mustCreate(t, srv, c, "/api/v1/projects/shop/environments", map[string]any{"key": "prod"})
+	staging := mustCreate(t, srv, c, "/api/v1/projects/shop/environments", map[string]any{"key": "staging"})
+	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
+	conn := listen(t, env["DATABASE_URL"])
+
+	for i, action := range []string{"archive", "restore"} {
+		wantStatus(t, flagAction(t, srv, c, "new-checkout", action), http.StatusOK)
+		// Both environments were at version 2 after the flag was created.
+		version := 3 + i
+		got := map[string]bool{nextNotification(t, conn, 2*time.Second): true, nextNotification(t, conn, 2*time.Second): true}
+		for _, e := range []response{prod, staging} {
+			if want := fmt.Sprintf("%s:%d", e.Body["id"], version); !got[want] {
+				t.Errorf("%s notified %v, want %s among them", action, got, want)
+			}
+		}
+	}
+	for _, a := range []struct{ action, before, after string }{
+		{"flag.archived", `{"archived": false}`, `{"archived": true}`},
+		{"flag.restored", `{"archived": true}`, `{"archived": false}`},
+	} {
+		rows := auditRows(t, env["DATABASE_URL"], a.action)
+		if len(rows) != 1 || rows[0].ActorDisplay != adminEmail || string(rows[0].Before) != a.before || string(rows[0].After) != a.after {
+			t.Errorf("audit %s = %+v, want one row by %s from %s to %s", a.action, rows, adminEmail, a.before, a.after)
+		}
+	}
+
+	// A refused archive leaves no trace.
+	wantStatus(t, flagAction(t, srv, c, "new-checkout", "archive"), http.StatusOK)
+	nextNotification(t, conn, 2*time.Second)
+	nextNotification(t, conn, 2*time.Second)
+	wantProblem(t, flagAction(t, srv, c, "new-checkout", "archive"), http.StatusConflict)
+	if got := nextNotification(t, conn, 300*time.Millisecond); got != "" {
+		t.Errorf("a refused archive notified %q", got)
+	}
+	if n := len(auditRows(t, env["DATABASE_URL"], "flag.archived")); n != 2 {
+		t.Errorf("flag.archived rows = %d, want 2: a refused archive was audited", n)
+	}
+}
+
+func TestEditingAndDeletingAreAudited(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, c := adminSession(t, env)
+	shopProdSDKKey(t, srv, c)
+	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
+	path := "/api/v1/projects/shop/flags/new-checkout"
+
+	wantStatus(t, call(t, srv.URL, "PATCH", path, map[string]any{"name": "New checkout"}, c), http.StatusOK)
+	wantStatus(t, flagAction(t, srv, c, "new-checkout", "archive"), http.StatusOK)
+	wantStatus(t, call(t, srv.URL, "DELETE", path, nil, c), http.StatusNoContent)
+
+	edits := auditRows(t, env["DATABASE_URL"], "flag.updated")
+	if len(edits) != 1 || string(edits[0].Before) != `{"name": "new-checkout", "description": ""}` ||
+		string(edits[0].After) != `{"name": "New checkout", "description": ""}` {
+		t.Errorf("audit flag.updated = %+v, want one rename from new-checkout to New checkout", edits)
+	}
+	if rows := auditRows(t, env["DATABASE_URL"], "flag.deleted"); len(rows) != 1 || rows[0].ActorDisplay != adminEmail {
+		t.Errorf("audit flag.deleted = %+v, want one row by %s", rows, adminEmail)
+	}
+}

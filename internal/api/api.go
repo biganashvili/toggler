@@ -49,7 +49,13 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h.mux.Handle("GET /api/v1/me", h.requireUser(h.me))
 	h.mux.Handle("POST /api/v1/projects", h.requireUser(h.createProject))
 	h.mux.Handle("POST /api/v1/projects/{project}/environments", h.requireUser(h.createEnvironment))
+	h.mux.Handle("GET /api/v1/projects/{project}/flags", h.requireUser(h.listFlags))
 	h.mux.Handle("POST /api/v1/projects/{project}/flags", h.requireUser(h.createFlag))
+	h.mux.Handle("GET /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.getFlag))
+	h.mux.Handle("PATCH /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.editFlag))
+	h.mux.Handle("DELETE /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.deleteFlag))
+	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/archive", h.requireUser(h.archiveFlag))
+	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/restore", h.requireUser(h.restoreFlag))
 	h.mux.Handle("PUT /api/v1/projects/{project}/flags/{flag}/values/{env}", h.requireUser(h.setValue))
 	h.mux.Handle("POST /api/v1/projects/{project}/environments/{env}/sdk-keys", h.requireAdmin(h.createSDKKey))
 	h.mux.Handle("DELETE /api/v1/projects/{project}/environments/{env}/sdk-keys/{id}", h.requireAdmin(h.revokeSDKKey))
@@ -127,7 +133,10 @@ func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var invalid *apperr.InvalidError
 	var conflict *apperr.ConflictError
+	var bad *apperr.BadRequestError
 	switch {
+	case errors.As(err, &bad):
+		WriteProblem(w, http.StatusBadRequest, bad.Error())
 	case errors.As(err, &invalid):
 		WriteProblem(w, http.StatusUnprocessableEntity, invalid.Error())
 	case errors.As(err, &conflict):

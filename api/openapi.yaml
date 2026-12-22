@@ -207,6 +207,34 @@ paths:
   /api/v1/projects/{project}/flags:
     parameters:
       - $ref: "#/components/parameters/project"
+    get:
+      tags: [projects]
+      operationId: listFlags
+      summary: List a project's flags, by key.
+      security:
+        - session: []
+      parameters:
+        - name: archived
+          in: query
+          description: true lists only archived flags; false, the default, only the others.
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: One page of flags.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlagPage"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
     post:
       tags: [projects]
       operationId: createFlag
@@ -239,6 +267,136 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/projects/{project}/flags/{flag}:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - $ref: "#/components/parameters/flag"
+    get:
+      tags: [projects]
+      operationId: getFlag
+      summary: Read a flag, archived or not.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The flag.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Flag"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      tags: [projects]
+      operationId: editFlag
+      summary: Change a flag's name or description.
+      description: The key and type never change. Omitted fields stay as they are.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FlagEdit"
+      responses:
+        "200":
+          description: The edited flag.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Flag"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [projects]
+      operationId: deleteFlag
+      summary: Permanently delete an archived flag and its values.
+      security:
+        - session: []
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          description: The flag is not archived.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/projects/{project}/flags/{flag}/archive:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - $ref: "#/components/parameters/flag"
+    post:
+      tags: [projects]
+      operationId: archiveFlag
+      summary: Stop serving a flag in every environment.
+      description: >
+        The flag keeps its values, so restoring it brings it back as it was.
+        SDKs get FLAG_NOT_FOUND for it. In a project with a protected
+        environment this will need a change request; until those exist it is
+        refused with 409.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The archived flag.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Flag"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          description: The flag is already archived, or the project has a protected environment.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/projects/{project}/flags/{flag}/restore:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - $ref: "#/components/parameters/flag"
+    post:
+      tags: [projects]
+      operationId: restoreFlag
+      summary: Serve an archived flag again, with the values it had.
+      description: >
+        In a project with a protected environment this will need a change
+        request; until those exist it is refused with 409.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The restored flag.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Flag"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          description: The flag is not archived, or the project has a protected environment.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/projects/{project}/flags/{flag}/values/{env}:
     parameters:
       - $ref: "#/components/parameters/project"
@@ -435,11 +593,33 @@ components:
       description: An environment's SDK key.
 
   parameters:
+    limit:
+      name: limit
+      in: query
+      description: The most items to return.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+    cursor:
+      name: cursor
+      in: query
+      description: The next_cursor of the previous page.
+      schema:
+        type: string
     project:
       name: project
       in: path
       required: true
       description: The project key.
+      schema:
+        type: string
+    flag:
+      name: flag
+      in: path
+      required: true
+      description: The flag key.
       schema:
         type: string
     env:
@@ -596,9 +776,21 @@ components:
         value:
           description: The initial value for every environment; must match the type.
 
+    FlagPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Flag"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as cursor to get the next page; null on the last page.
+
     Flag:
       type: object
-      required: [id, key, name, description, type, values, created_at]
+      required: [id, key, name, description, type, values, created_at, archived_at]
       properties:
         id:
           type: string
@@ -618,6 +810,20 @@ components:
         created_at:
           type: string
           format: date-time
+        archived_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the flag was archived; null while it is in use.
+
+    FlagEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: Must not be blank.
+        description:
+          type: string
 
     SetFlagValue:
       type: object
