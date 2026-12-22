@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/auth"
 )
 
@@ -99,4 +100,10 @@ func (h *Handler) requireUser(next http.HandlerFunc) http.Handler {
 func currentUser(r *http.Request) auth.User {
 	u, _ := r.Context().Value(userKey{}).(auth.User)
 	return u
+}
+
+// actor is who is making this request, for the audit log.
+func actor(r *http.Request) audit.Actor {
+	u := currentUser(r)
+	return audit.Actor{Type: audit.ActorUser, ID: u.ID, UserID: u.ID, Display: u.Email}
 }

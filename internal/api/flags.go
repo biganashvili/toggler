@@ -14,7 +14,7 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
-	p, err := h.flags.CreateProject(r.Context(), in.Key, in.Name)
+	p, err := h.flags.CreateProject(r.Context(), actor(r), in.Key, in.Name)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -27,7 +27,7 @@ func (h *Handler) createEnvironment(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
-	e, err := h.flags.CreateEnvironment(r.Context(), r.PathValue("project"), in.Key, in.Name)
+	e, err := h.flags.CreateEnvironment(r.Context(), actor(r), r.PathValue("project"), in.Key, in.Name)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -44,7 +44,7 @@ func (h *Handler) createFlag(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
-	f, err := h.flags.CreateFlag(r.Context(), r.PathValue("project"), flags.NewFlag{
+	f, err := h.flags.CreateFlag(r.Context(), actor(r), r.PathValue("project"), flags.NewFlag{
 		Key: in.Key, Name: in.Name, Description: in.Description, Type: in.Type, Value: in.Value,
 	})
 	if err != nil {
@@ -55,7 +55,7 @@ func (h *Handler) createFlag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createSDKKey(w http.ResponseWriter, r *http.Request) {
-	k, err := h.sdkKeys.Create(r.Context(), r.PathValue("project"), r.PathValue("env"))
+	k, err := h.sdkKeys.Create(r.Context(), actor(r), r.PathValue("project"), r.PathValue("env"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -70,9 +70,30 @@ func (h *Handler) revokeSDKKey(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, apperr.NotFound("SDK key"))
 		return
 	}
-	if err := h.sdkKeys.Revoke(r.Context(), r.PathValue("project"), r.PathValue("env"), id); err != nil {
+	if err := h.sdkKeys.Revoke(r.Context(), actor(r), r.PathValue("project"), r.PathValue("env"), id); err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) setValue(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Value            json.RawMessage `json:"value"`
+		ExpectedRevision *int64          `json:"expected_revision"`
+	}
+	if !h.decode(w, r, &in) {
+		return
+	}
+	if in.ExpectedRevision == nil {
+		h.fail(w, r, apperr.Invalid("expected_revision", "is required: send the revision you last saw"))
+		return
+	}
+	v, err := h.flags.SetValue(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"), r.PathValue("env"),
+		in.Value, *in.ExpectedRevision)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
