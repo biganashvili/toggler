@@ -36,6 +36,12 @@ func Conflict(format string, args ...any) error {
 	return &ConflictError{Msg: fmt.Sprintf(format, args...)}
 }
 
+// ConflictWith is Conflict with extra members for the problem response,
+// such as the current state the caller should start again from.
+func ConflictWith(extensions map[string]any, format string, args ...any) error {
+	return &ConflictError{Msg: fmt.Sprintf(format, args...), Extensions: extensions}
+}
+
 // IsKnown reports whether err is one of this package's kinds.
 func IsKnown(err error) bool {
 	var invalid *InvalidError

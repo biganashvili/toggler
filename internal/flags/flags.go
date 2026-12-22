@@ -158,7 +158,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 		}); err != nil {
 			return err
 		}
-		return servingChanged(ctx, tx, []uuid.UUID{e.ID}, false)
+		return notify(ctx, tx, []uuid.UUID{e.ID})
 	})
 	if err != nil {
 		return Environment{}, wrap("creating environment", err)
@@ -172,9 +172,6 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey string, nf NewFlag) (Flag, error) {
 	if !flagKey.MatchString(nf.Key) {
 		return Flag{}, apperr.Invalid("key", "must be 1-100 letters, digits, dots, dashes or underscores, starting with a letter or digit")
-	}
-	if !nf.Type.Valid() {
-		return Flag{}, apperr.Invalid("type", "must be boolean, string, number or object")
 	}
 	value, err := nf.Type.normalize(nf.Value)
 	if err != nil {
@@ -227,7 +224,7 @@ func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey str
 		}); err != nil {
 			return err
 		}
-		return servingChanged(ctx, tx, envIDs, true)
+		return bumpAndNotify(ctx, tx, envIDs)
 	})
 	if err != nil {
 		return Flag{}, wrap("creating flag", err)

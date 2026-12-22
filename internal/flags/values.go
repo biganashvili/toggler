@@ -33,10 +33,11 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 		flagID    uuid.UUID
 		envID     uuid.UUID
 		projectID uuid.UUID
+		protected bool
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx,
-			`SELECT p.id, f.id, f.type, e.id, v.value, v.revision, v.updated_at
+			`SELECT p.id, f.id, f.type, e.id, e.protected, v.value, v.revision, v.updated_at
 			   FROM projects p
 			   JOIN flags f        ON f.project_id = p.id
 			   JOIN environments e ON e.project_id = p.id
@@ -45,22 +46,28 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 			    AND f.key = $3 AND f.archived_at IS NULL AND e.key = $4
 			    FOR UPDATE OF v`,
 			s.tenant.ID, projectKey, flagKey, envKey).
-			Scan(&projectID, &flagID, &v.Type, &envID, &v.Value, &v.Revision, &v.UpdatedAt)
+			Scan(&projectID, &flagID, &v.Type, &envID, &protected, &v.Value, &v.Revision, &v.UpdatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.NotFound(fmt.Sprintf("flag %q in environment %q of project %q", flagKey, envKey, projectKey))
 		}
 		if err != nil {
 			return err
 		}
-		if v.Revision != expectedRevision {
-			return &apperr.ConflictError{
-				Msg:        fmt.Sprintf("the value changed since revision %d; it is now at revision %d", expectedRevision, v.Revision),
-				Extensions: map[string]any{"current": v},
-			}
-		}
+		// A value of the wrong type is wrong whatever the revision, so it
+		// is reported first.
 		value, err := v.Type.normalize(raw)
 		if err != nil {
 			return err
+		}
+		// Changes in a protected environment go through change requests
+		// (PLAN A3), which don't exist yet (#23). Until they do, refuse
+		// rather than skip approval.
+		if protected {
+			return apperr.Conflict("environment %q is protected; changes to it need a change request", envKey)
+		}
+		if v.Revision != expectedRevision {
+			return apperr.ConflictWith(map[string]any{"current": v},
+				"the value changed since revision %d; it is now at revision %d", expectedRevision, v.Revision)
 		}
 		before := v.Value
 		err = tx.QueryRow(ctx,
@@ -77,7 +84,7 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 		}); err != nil {
 			return err
 		}
-		return servingChanged(ctx, tx, []uuid.UUID{envID}, true)
+		return bumpAndNotify(ctx, tx, []uuid.UUID{envID})
 	})
 	if err != nil {
 		return Value{}, wrap("setting flag value", err)

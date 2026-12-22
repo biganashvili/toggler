@@ -257,7 +257,11 @@ paths:
         "404":
           $ref: "#/components/responses/Problem"
         "409":
-          description: The value changed since expected_revision.
+          description: >
+            The value changed since expected_revision (the problem carries
+            `current`), or the environment is protected. Changes to protected
+            environments will go through change requests; until those exist
+            they are refused.
           content:
             application/problem+json:
               schema:
@@ -597,9 +601,9 @@ components:
       allOf:
         - $ref: "#/components/schemas/Problem"
         - type: object
-          required: [current]
           properties:
             current:
+              description: The current value, when the conflict is a stale revision.
               $ref: "#/components/schemas/FlagValue"
 
     CreatedSDKKey:

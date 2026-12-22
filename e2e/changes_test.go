@@ -124,3 +124,21 @@ func TestCreatingFlagsAndEnvironmentsIsAuditedAndNotified(t *testing.T) {
 		}
 	}
 }
+
+func TestRevokingAKeyTwiceIsAuditedOnce(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, c := adminSession(t, env)
+	mustCreate(t, srv, c, "/api/v1/projects", map[string]any{"key": "shop"})
+	mustCreate(t, srv, c, "/api/v1/projects/shop/environments", map[string]any{"key": "prod"})
+	id := mustCreate(t, srv, c, "/api/v1/projects/shop/environments/prod/sdk-keys", nil).Body["id"].(string)
+
+	for range 2 {
+		r := call(t, srv.URL, "DELETE", "/api/v1/projects/shop/environments/prod/sdk-keys/"+id, nil, c)
+		if r.Status >= 300 {
+			t.Fatalf("revoke = %d: %s", r.Status, r.Raw)
+		}
+	}
+	if rows := auditRows(t, env["DATABASE_URL"], "sdk_key.revoked"); len(rows) != 1 {
+		t.Errorf("revoking twice wrote %d audit rows, want 1", len(rows))
+	}
+}

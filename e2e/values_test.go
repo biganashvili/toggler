@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -154,4 +155,55 @@ func TestChangingAValueChecksTheTypeAndTheTarget(t *testing.T) {
 	wantProblem(t, missing, http.StatusUnprocessableEntity)
 	wantProblem(t, call(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/prod",
 		map[string]any{"value": true, "expected_revision": 1}, nil), http.StatusUnauthorized)
+}
+
+func TestAFlagsKeyAndTypeNeverChange(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, c := adminSession(t, env)
+	key := shopProdSDKKey(t, srv, c)
+	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": true})
+
+	// No endpoint edits a flag yet (#7), so the guarantee lives in the
+	// database, which every future path has to go through.
+	db := servertest.Connect(t, env["DATABASE_URL"])
+	for _, change := range []string{
+		`UPDATE flags SET type = 'string' WHERE key = 'new-checkout'`,
+		`UPDATE flags SET key = 'old-checkout' WHERE key = 'new-checkout'`,
+	} {
+		if _, err := db.Exec(context.Background(), change); err == nil {
+			t.Errorf("%s succeeded", change)
+		}
+	}
+	if _, err := db.Exec(context.Background(), `UPDATE flags SET name = 'New checkout' WHERE key = 'new-checkout'`); err != nil {
+		t.Errorf("renaming a flag failed: %v", err)
+	}
+	if got := servedFlags(t, srv, key)["new-checkout"]; got.Type != "boolean" || got.Value != true {
+		t.Errorf("served %+v, want boolean true", got)
+	}
+}
+
+func TestAWrongTypeIs422EvenAtAStaleRevision(t *testing.T) {
+	srv, c := adminSession(t, servertest.DefaultEnv(t))
+	shopProdSDKKey(t, srv, c)
+	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
+
+	wantProblem(t, setValue(t, srv, c, "new-checkout", "prod", "yes", 7), http.StatusUnprocessableEntity)
+}
+
+func TestProtectedEnvironmentsRefuseDirectChanges(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, c := adminSession(t, env)
+	key := shopProdSDKKey(t, srv, c)
+	mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
+	// Nothing can turn protection on yet (#23); until change requests exist,
+	// a protected environment must not be changed without one.
+	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
+		`UPDATE environments SET protected = true WHERE key = 'prod'`); err != nil {
+		t.Fatal(err)
+	}
+
+	wantProblem(t, setValue(t, srv, c, "new-checkout", "prod", true, 1), http.StatusConflict)
+	if got := servedFlags(t, srv, key)["new-checkout"].Value; got != false {
+		t.Errorf("protected prod serves %v, want false", got)
+	}
 }

@@ -23,7 +23,7 @@ CREATE INDEX audit_events_project ON audit_events (project_id, created_at DESC);
 -- stored values depend on the type.
 CREATE FUNCTION flags_key_and_type_are_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.key <> OLD.key OR NEW.type <> OLD.type THEN
+    IF NEW.key IS DISTINCT FROM OLD.key OR NEW.type IS DISTINCT FROM OLD.type THEN
         RAISE EXCEPTION 'a flag''s key and type cannot change' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;

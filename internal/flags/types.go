@@ -8,16 +8,7 @@ import (
 	"github.com/biganashvili/toggler/internal/apperr"
 )
 
-// Valid reports whether t is one of the four flag types.
-func (t Type) Valid() bool {
-	switch t {
-	case Boolean, String, Number, Object:
-		return true
-	}
-	return false
-}
-
-// normalize checks that raw is a value of type t and returns it in canonical
+// normalize checks that t is a flag type and raw is a value of it and returns it in canonical
 // compact JSON (PLAN F2). Numbers are float64 (SPEC §2).
 func (t Type) normalize(raw json.RawMessage) (json.RawMessage, error) {
 	bad := func(want string) error { return apperr.Invalid("value", "must be "+want+" for a "+string(t)+" flag") }

@@ -56,7 +56,7 @@ func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc) *
 
 // Create issues a new key for an environment.
 func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey string) (IssuedKey, error) {
-	envID, err := s.environmentID(ctx, projectKey, envKey)
+	projectID, envID, err := s.environment(ctx, projectKey, envKey)
 	if err != nil {
 		return IssuedKey{}, err
 	}
@@ -75,12 +75,13 @@ func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey
 			return err
 		}
 		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
-			Action: "sdk_key.created", TargetType: "sdk_key", TargetID: c.ID, EnvironmentID: &envID,
+			Action: "sdk_key.created", TargetType: "sdk_key", TargetID: c.ID,
+			ProjectID: &projectID, EnvironmentID: &envID,
 			After: map[string]any{"prefix": c.Prefix},
 		})
 	})
 	if err != nil {
-		return IssuedKey{}, fmt.Errorf("creating SDK key: %w", err)
+		return IssuedKey{}, wrap("creating SDK key", err)
 	}
 	s.changed(ctx)
 	return c, nil
@@ -88,44 +89,53 @@ func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey
 
 // Revoke makes a key stop working at once.
 func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey string, id uuid.UUID) error {
-	envID, err := s.environmentID(ctx, projectKey, envKey)
+	projectID, envID, err := s.environment(ctx, projectKey, envKey)
 	if err != nil {
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var prefix string
+		var (
+			prefix string
+			now    bool // revoked by this transaction, not earlier
+		)
 		err := tx.QueryRow(ctx,
 			`UPDATE sdk_keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1 AND environment_id = $2
-			 RETURNING prefix`, id, envID).Scan(&prefix)
+			 RETURNING prefix, revoked_at = now()`, id, envID).Scan(&prefix, &now)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.NotFound("SDK key")
 		}
-		if err != nil {
-			return err
+		if err != nil || !now {
+			return err // revoking again is a no-op, and not audited again
 		}
 		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
-			Action: "sdk_key.revoked", TargetType: "sdk_key", TargetID: id, EnvironmentID: &envID,
-			Before: map[string]any{"prefix": prefix},
+			Action: "sdk_key.revoked", TargetType: "sdk_key", TargetID: id,
+			ProjectID: &projectID, EnvironmentID: &envID, Before: map[string]any{"prefix": prefix},
 		})
 	})
-	if errors.Is(err, apperr.ErrNotFound) {
-		return err
-	}
 	if err != nil {
-		return fmt.Errorf("revoking SDK key: %w", err)
+		return wrap("revoking SDK key", err)
 	}
 	s.changed(ctx)
 	return nil
 }
 
-func (s *Service) environmentID(ctx context.Context, projectKey, envKey string) (uuid.UUID, error) {
-	var id uuid.UUID
-	err := s.pool.QueryRow(ctx,
-		`SELECT e.id FROM environments e JOIN projects p ON p.id = e.project_id
+// environment finds an environment of this tenant and its project.
+func (s *Service) environment(ctx context.Context, projectKey, envKey string) (projectID, envID uuid.UUID, err error) {
+	err = s.pool.QueryRow(ctx,
+		`SELECT p.id, e.id FROM environments e JOIN projects p ON p.id = e.project_id
 		  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL AND e.key = $3`,
-		s.tenant.ID, projectKey, envKey).Scan(&id)
+		s.tenant.ID, projectKey, envKey).Scan(&projectID, &envID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, apperr.NotFound(fmt.Sprintf("environment %q in project %q", envKey, projectKey))
+		return uuid.Nil, uuid.Nil, apperr.NotFound(fmt.Sprintf("environment %q in project %q", envKey, projectKey))
 	}
-	return id, err
+	return projectID, envID, err
+}
+
+// wrap adds context to unexpected errors, leaving apperr kinds as they are
+// so the API can map them.
+func wrap(doing string, err error) error {
+	if apperr.IsKnown(err) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", doing, err)
 }
