@@ -42,9 +42,21 @@ func ConflictWith(extensions map[string]any, format string, args ...any) error {
 	return &ConflictError{Msg: fmt.Sprintf(format, args...), Extensions: extensions}
 }
 
+// BadRequestError is a request the server can't make sense of, such as a
+// query parameter out of range.
+type BadRequestError struct{ Msg string }
+
+func (e *BadRequestError) Error() string { return e.Msg }
+
+// BadRequest reports a malformed request.
+func BadRequest(format string, args ...any) error {
+	return &BadRequestError{Msg: fmt.Sprintf(format, args...)}
+}
+
 // IsKnown reports whether err is one of this package's kinds.
 func IsKnown(err error) bool {
 	var invalid *InvalidError
 	var conflict *ConflictError
-	return errors.Is(err, ErrNotFound) || errors.As(err, &invalid) || errors.As(err, &conflict)
+	var bad *BadRequestError
+	return errors.Is(err, ErrNotFound) || errors.As(err, &invalid) || errors.As(err, &conflict) || errors.As(err, &bad)
 }

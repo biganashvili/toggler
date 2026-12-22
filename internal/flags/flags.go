@@ -66,6 +66,7 @@ type Flag struct {
 	Type        Type                       `json:"type"`
 	Values      map[string]json.RawMessage `json:"values"` // by environment key
 	CreatedAt   time.Time                  `json:"created_at"`
+	ArchivedAt  *time.Time                 `json:"archived_at"` // nil while in use
 }
 
 // NewFlag is what's needed to create a flag.
