@@ -1,0 +1,13 @@
+name: flag-removed
+covers: flag-removed
+description: A flag that leaves the snapshot (archived) evaluates to the code default with FLAG_NOT_FOUND.
+steps:
+  - server:
+      flags:
+        old-banner: {type: string, value: Sale}
+        new-checkout: {type: boolean, value: true}
+  - init: {options: {mode: polling, pollInterval: 5s}, expect_status: READY}
+  - evaluate: {flag: old-banner, type: string, default: none, value: Sale, reason: STATIC}
+  - server: {flags: {new-checkout: {type: boolean, value: true}}}
+  - eventually: {within: 6s, evaluate: {flag: old-banner, type: string, default: none, value: none, error_code: FLAG_NOT_FOUND}}
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}

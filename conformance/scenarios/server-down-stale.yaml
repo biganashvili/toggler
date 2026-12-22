@@ -1,0 +1,15 @@
+name: server-down-stale
+covers: server-down
+description: >
+  When the server goes away the last values keep being served; after the
+  staleness threshold the provider is STALE; when the server returns it is
+  READY again.
+steps:
+  - server: {flags: {banner-text: {type: string, value: Hello}}}
+  - init: {options: {mode: polling, pollInterval: 5s, staleAfter: 3s}, expect_status: READY}
+  - server: {sdk: down}
+  - evaluate: {flag: banner-text, type: string, default: "", value: Hello, reason: STATIC}
+  - eventually: {within: 12s, expect: {status: STALE, events: {PROVIDER_STALE: {min: 1}}}}
+  - evaluate: {flag: banner-text, type: string, default: "", value: Hello, reason: STATIC}
+  - server: {sdk: up}
+  - eventually: {within: 25s, expect: {status: READY, events: {PROVIDER_READY: {min: 2}}}}

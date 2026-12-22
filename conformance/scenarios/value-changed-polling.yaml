@@ -1,0 +1,10 @@
+name: value-changed-polling
+covers: value-changed
+description: A changed value is served within one poll interval, with a change event naming the flag.
+steps:
+  - server: {flags: {max-upload-mb: {type: number, value: 50}}}
+  - init: {options: {mode: polling, pollInterval: 5s}, expect_status: READY}
+  - evaluate: {flag: max-upload-mb, type: number, default: 0, value: 50, reason: STATIC}
+  - server: {flags: {max-upload-mb: {type: number, value: 100}}}
+  - eventually: {within: 6s, evaluate: {flag: max-upload-mb, type: number, default: 0, value: 100, reason: STATIC}}
+  - expect: {changed: [max-upload-mb]}

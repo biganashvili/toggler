@@ -1,0 +1,9 @@
+name: unauthorized
+covers: unauthorized
+description: A 401 puts the provider in ERROR with a PROVIDER_ERROR event, and the last values stay.
+steps:
+  - server: {flags: {new-checkout: {type: boolean, value: true}}}
+  - init: {options: {mode: polling, pollInterval: 5s}, expect_status: READY}
+  - server: {sdk: unauthorized}
+  - eventually: {within: 10s, expect: {status: ERROR, events: {PROVIDER_ERROR: {min: 1}}}}
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}

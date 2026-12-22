@@ -1,0 +1,9 @@
+name: usage-off
+covers: usage
+description: With usage reporting switched off the provider never calls the usage endpoint.
+steps:
+  - server: {flags: {new-checkout: {type: boolean, value: true}}}
+  - init: {options: {mode: polling, usageReporting: false}, expect_status: READY}
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}
+  - shutdown: true
+  - expect: {usage: {flags: {}}, requests: {/sdk/v1/usage: {count: 0}}}

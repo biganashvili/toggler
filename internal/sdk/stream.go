@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -46,7 +47,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 		if snap.Version <= sent {
 			return nil
 		}
-		if _, err := fmt.Fprintf(w, "event: snapshot\nid: %d\ndata: %s\n\n", snap.Version, snap.Body); err != nil {
+		if err := WriteSnapshotEvent(w, snap); err != nil {
 			return err
 		}
 		sent = snap.Version
@@ -74,7 +75,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 			if _, ok := h.store.Lookup(hash, time.Now()); !ok {
 				return
 			}
-			if _, err = fmt.Fprint(w, ": ping\n\n"); err == nil {
+			if err = WritePing(w); err == nil {
 				err = rc.Flush()
 			}
 		case <-wake:
@@ -88,6 +89,18 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// WriteSnapshotEvent writes snap as one server-sent event (SPEC §4.2).
+func WriteSnapshotEvent(w io.Writer, snap *snapshot.Snapshot) error {
+	_, err := fmt.Fprintf(w, "event: snapshot\nid: %d\ndata: %s\n\n", snap.Version, snap.Body)
+	return err
+}
+
+// WritePing writes the heartbeat comment (SPEC §4.2).
+func WritePing(w io.Writer) error {
+	_, err := io.WriteString(w, ": ping\n\n")
+	return err
 }
 
 // authenticate finds the snapshot for the request's SDK key.

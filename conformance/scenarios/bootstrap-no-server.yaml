@@ -1,0 +1,16 @@
+name: bootstrap-no-server
+covers: bootstrap
+description: >
+  A bootstrap snapshot makes the provider READY at once and serves its
+  values while the server is unreachable.
+steps:
+  - server: {sdk: down}
+  - init:
+      options: {mode: polling, pollInterval: 5s}
+      bootstrap:
+        banner-text: {type: string, value: Hello}
+        pricing-config: {type: object, value: {tier: pro}}
+      expect_status: READY
+  - evaluate: {flag: banner-text, type: string, default: "", value: Hello, reason: STATIC}
+  - evaluate: {flag: pricing-config, type: object, default: {}, value: {tier: pro}, reason: STATIC}
+  - evaluate: {flag: new-checkout, type: boolean, default: true, value: true, error_code: FLAG_NOT_FOUND}

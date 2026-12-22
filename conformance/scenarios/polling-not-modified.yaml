@@ -1,0 +1,13 @@
+name: polling-not-modified
+covers: not-modified
+description: >
+  Polls send If-None-Match; repeated 304s change nothing, so there is at
+  most the one change event from the first snapshot.
+steps:
+  - server: {flags: {new-checkout: {type: boolean, value: true}}}
+  - init: {options: {mode: polling, pollInterval: 5s}, expect_status: READY}
+  - wait: 16s
+  - expect:
+      requests: {/sdk/v1/flags: {count: {min: 3}, if_none_match: present}}
+      events: {PROVIDER_CONFIGURATION_CHANGED: {max: 1}}
+  - evaluate: {flag: new-checkout, type: boolean, default: false, value: true, reason: STATIC}
