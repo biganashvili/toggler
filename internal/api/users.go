@@ -32,7 +32,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store") // the one-time link is in the body
+	w.Header().Set("Cache-Control", "no-store") // a one-time link is in the body
 	writeJSON(w, http.StatusCreated, u)
 }
 
@@ -66,7 +66,7 @@ func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store") // the one-time link is in the body
+	w.Header().Set("Cache-Control", "no-store") // a one-time link is in the body
 	writeJSON(w, http.StatusOK, map[string]any{"password_link": link})
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/paging"
 	"github.com/jackc/pgx/v5"
 )
@@ -28,17 +29,17 @@ func (s *Service) ListFlags(ctx context.Context, projectKey string, q FlagQuery)
 		  LIMIT $4`,
 		projectKey, q.Archived, after, q.Limit+1, s.tenant.ID)
 	if err != nil {
-		return paging.Page[Flag]{}, wrap("listing flags", err)
+		return paging.Page[Flag]{}, apperr.Wrap("listing flags", err)
 	}
 	items, err := pgx.CollectRows(rows, scanFlag)
 	if err != nil {
-		return paging.Page[Flag]{}, wrap("listing flags", err)
+		return paging.Page[Flag]{}, apperr.Wrap("listing flags", err)
 	}
 	if len(items) == 0 {
 		// An empty page is either a project with no such flags or no
 		// project at all; only the second is a 404.
 		if _, err := s.readProject(ctx, s.pool, projectKey, false); err != nil {
-			return paging.Page[Flag]{}, wrap("listing flags", err)
+			return paging.Page[Flag]{}, apperr.Wrap("listing flags", err)
 		}
 	}
 	return paging.Of(items, q.Query, func(f Flag) string { return f.Key }), nil

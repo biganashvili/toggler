@@ -114,7 +114,7 @@ func (s *Service) CreateProject(ctx context.Context, by audit.Actor, key, name s
 		})
 	})
 	if err != nil {
-		return Project{}, wrap("creating project", err)
+		return Project{}, apperr.Wrap("creating project", err)
 	}
 	return p, nil
 }
@@ -178,7 +178,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 		return notifyNew(ctx, tx, []uuid.UUID{e.ID})
 	})
 	if err != nil {
-		return Environment{}, wrap("creating environment", err)
+		return Environment{}, apperr.Wrap("creating environment", err)
 	}
 	s.changed(ctx, []uuid.UUID{e.ID})
 	return e, nil
@@ -250,7 +250,7 @@ func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey str
 		return bumpAndNotify(ctx, tx, envIDs)
 	})
 	if err != nil {
-		return Flag{}, wrap("creating flag", err)
+		return Flag{}, apperr.Wrap("creating flag", err)
 	}
 	s.changed(ctx, envIDs)
 	return f, nil
@@ -281,12 +281,4 @@ func nameOr(name, key string) string {
 func isUniqueViolation(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23505"
-}
-
-// wrap adds context to unexpected errors, leaving apperr kinds as they are.
-func wrap(doing string, err error) error {
-	if apperr.IsKnown(err) {
-		return err
-	}
-	return fmt.Errorf("%s: %w", doing, err)
 }

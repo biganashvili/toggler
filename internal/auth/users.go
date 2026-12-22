@@ -36,6 +36,9 @@ type UserEdit struct {
 	Disabled *bool
 }
 
+// userEditLockKey makes changes to users' roles and status take turns.
+const userEditLockKey int64 = 0x746f67676c6503
+
 // ErrBadLink means a password link is unknown, used, replaced or expired.
 // Callers must not reveal which.
 var ErrBadLink = apperr.BadRequest("this password link is not valid; ask an admin for a new one")
@@ -58,11 +61,11 @@ func (s *Service) ListUsers(ctx context.Context, q paging.Query) (paging.Page[Us
 		`SELECT `+userColumns+` FROM users WHERE tenant_id = $1 AND email > $2 ORDER BY email LIMIT $3`,
 		s.tenant.ID, after, q.Limit+1)
 	if err != nil {
-		return paging.Page[User]{}, fmt.Errorf("listing users: %w", err)
+		return paging.Page[User]{}, apperr.Wrap("listing users", err)
 	}
 	users, err := pgx.CollectRows(rows, s.scanUser)
 	if err != nil {
-		return paging.Page[User]{}, fmt.Errorf("listing users: %w", err)
+		return paging.Page[User]{}, apperr.Wrap("listing users", err)
 	}
 	return paging.Of(users, q, func(u User) string { return u.Email }), nil
 }
@@ -97,7 +100,7 @@ func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email, role st
 		})
 	})
 	if err != nil {
-		return NewUser{}, wrap("creating user", err)
+		return NewUser{}, apperr.Wrap("creating user", err)
 	}
 	return nu, nil
 }
@@ -112,6 +115,12 @@ func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e 
 	}
 	var u User
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// User edits take turns, so two admins demoting each other at once
+		// can't both pass the last-admin check, nor deadlock locking each
+		// other's rows.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", userEditLockKey); err != nil {
+			return err
+		}
 		before, err := s.lockUser(ctx, tx, id)
 		if err != nil {
 			return err
@@ -120,19 +129,18 @@ func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e 
 		if e.Role != nil {
 			u.Role = *e.Role
 		}
-		if e.Disabled != nil && *e.Disabled != (before.DisabledAt != nil) {
+		if e.Disabled != nil && *e.Disabled != before.disabled() {
+			u.DisabledAt = nil
 			if *e.Disabled {
 				now := time.Now().UTC().Truncate(time.Microsecond)
 				u.DisabledAt = &now
-			} else {
-				u.DisabledAt = nil
 			}
 		}
-		if u.Role == before.Role && (u.DisabledAt == nil) == (before.DisabledAt == nil) {
+		if u.Role == before.Role && u.disabled() == before.disabled() {
 			return nil
 		}
 		if before.isActiveAdmin() && !u.isActiveAdmin() {
-			if err := s.keepAnAdmin(ctx, tx, id); err != nil {
+			if err := s.ensureAnotherActiveAdmin(ctx, tx, id); err != nil {
 				return err
 			}
 		}
@@ -140,8 +148,13 @@ func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e 
 			u.ID, u.Role, u.DisabledAt); err != nil {
 			return err
 		}
-		if u.DisabledAt != nil {
-			if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, u.ID); err != nil {
+		if u.disabled() {
+			// Sessions and any password link end for good: enabling the
+			// user again doesn't bring them back.
+			if err := endSessions(ctx, tx, u.ID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM password_links WHERE user_id = $1`, u.ID); err != nil {
 				return err
 			}
 		}
@@ -152,7 +165,7 @@ func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e 
 		})
 	})
 	if err != nil {
-		return User{}, wrap("editing user", err)
+		return User{}, apperr.Wrap("editing user", err)
 	}
 	return u, nil
 }
@@ -169,7 +182,7 @@ func (s *Service) ResetPassword(ctx context.Context, by audit.Actor, id uuid.UUI
 		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = NULL WHERE id = $1`, u.ID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, u.ID); err != nil {
+		if err := endSessions(ctx, tx, u.ID); err != nil {
 			return err
 		}
 		if link, err = s.newLink(ctx, tx, u.ID); err != nil {
@@ -180,7 +193,7 @@ func (s *Service) ResetPassword(ctx context.Context, by audit.Actor, id uuid.UUI
 		})
 	})
 	if err != nil {
-		return PasswordLink{}, wrap("resetting password", err)
+		return PasswordLink{}, apperr.Wrap("resetting password", err)
 	}
 	return link, nil
 }
@@ -196,12 +209,14 @@ func (s *Service) SetPassword(ctx context.Context, token, password string) error
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Locking the user waits for a disable or reset in progress, which
+		// then has removed the link.
 		var u User
 		err := tx.QueryRow(ctx,
-			`DELETE FROM password_links l USING users u
-			  WHERE l.token_hash = $1 AND u.id = l.user_id AND u.tenant_id = $2
+			`SELECT u.id, u.email FROM password_links l JOIN users u ON u.id = l.user_id
+			  WHERE l.token_hash = $1 AND u.tenant_id = $2
 			    AND l.expires_at > now() AND u.disabled_at IS NULL
-			 RETURNING u.id, u.email`,
+			    FOR UPDATE OF u`,
 			tokenHash(token), s.tenant.ID).Scan(&u.ID, &u.Email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrBadLink
@@ -209,17 +224,20 @@ func (s *Service) SetPassword(ctx context.Context, token, password string) error
 		if err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM password_links WHERE user_id = $1`, u.ID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, u.ID, hash); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, u.ID); err != nil {
+		if err := endSessions(ctx, tx, u.ID); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, s.tenant.ID, audit.Actor{
 			Type: audit.ActorUser, ID: u.ID, UserID: u.ID, Display: u.Email,
 		}, audit.Event{Action: "user.password_set", TargetType: "user", TargetID: u.ID})
 	})
-	return wrap("setting password", err)
+	return apperr.Wrap("setting password", err)
 }
 
 // newLink replaces the user's password link with a new one.
@@ -260,12 +278,11 @@ func (s *Service) lockUser(ctx context.Context, tx pgx.Tx, id uuid.UUID) (User, 
 	return u, err
 }
 
-// keepAnAdmin refuses a change that would leave no enabled admin besides
-// the user being changed. Locking every enabled admin serialises such
-// changes, so two can't each remove a different last-but-one admin.
-func (s *Service) keepAnAdmin(ctx context.Context, tx pgx.Tx, changing uuid.UUID) error {
+// ensureAnotherActiveAdmin refuses a change that would leave no enabled
+// admin besides the user being changed. Callers hold userEditLockKey.
+func (s *Service) ensureAnotherActiveAdmin(ctx context.Context, tx pgx.Tx, changing uuid.UUID) error {
 	rows, err := tx.Query(ctx,
-		`SELECT id FROM users WHERE tenant_id = $1 AND role = $2 AND disabled_at IS NULL ORDER BY id FOR UPDATE`,
+		`SELECT id FROM users WHERE tenant_id = $1 AND role = $2 AND disabled_at IS NULL`,
 		s.tenant.ID, RoleAdmin)
 	if err != nil {
 		return err
@@ -282,7 +299,14 @@ func (s *Service) keepAnAdmin(ctx context.Context, tx pgx.Tx, changing uuid.UUID
 	return apperr.Conflict("this is the last enabled admin; make another user an admin first")
 }
 
-func (u User) isActiveAdmin() bool { return u.Role == RoleAdmin && u.DisabledAt == nil }
+func (u User) disabled() bool      { return u.DisabledAt != nil }
+func (u User) isActiveAdmin() bool { return u.Role == RoleAdmin && !u.disabled() }
+
+// endSessions signs a user out everywhere.
+func endSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	return err
+}
 
 func validRole(role string) error {
 	if role != RoleAdmin && role != RoleMember {

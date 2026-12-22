@@ -225,7 +225,10 @@ func TestADisabledUsersLinkIsRefused(t *testing.T) {
 	srv, admin := adminSession(t, servertest.DefaultEnv(t))
 	id, token := createUser(t, srv, admin, "dana@example.com", "member")
 	wantStatus(t, editUser(t, srv, admin, id, map[string]any{"disabled": true}), http.StatusOK)
+	wantProblem(t, setPassword(t, srv, token, memberPassword), http.StatusBadRequest)
 
+	// Enabling the user again doesn't bring the link back.
+	wantStatus(t, editUser(t, srv, admin, id, map[string]any{"disabled": false}), http.StatusOK)
 	wantProblem(t, setPassword(t, srv, token, memberPassword), http.StatusBadRequest)
 }
 
@@ -267,6 +270,39 @@ func TestUsersAreListedByEmail(t *testing.T) {
 		emails = append(emails, u.(map[string]any)["email"].(string))
 	}
 	if strings.Join(emails, ",") != "admin@example.com,bob@example.com" || r.Body["next_cursor"] == nil {
-		t.Errorf("first page %v (next %v), want admin@, bob@ and a next page", emails, r.Body["next_cursor"])
+		t.Fatalf("first page %v (next %v), want admin@, bob@ and a next page", emails, r.Body["next_cursor"])
+	}
+	r = call(t, srv.URL, "GET", "/api/v1/users?limit=2&cursor="+r.Body["next_cursor"].(string), nil, admin)
+	wantStatus(t, r, http.StatusOK)
+	if items := r.Body["items"].([]any); len(items) != 1 || items[0].(map[string]any)["email"] != "zoe@example.com" || r.Body["next_cursor"] != nil {
+		t.Errorf("second page = %s, want only zoe@ and no next page", r.Raw)
+	}
+}
+
+func TestTwoAdminsDemotingEachOtherAtOnceLeaveOneAdmin(t *testing.T) {
+	srv, admin := adminSession(t, servertest.DefaultEnv(t))
+	adminID := call(t, srv.URL, "GET", "/api/v1/me", nil, admin).Body["id"].(string)
+	otherID, other := newUser(t, srv, admin, "eve@example.com", "admin")
+
+	for round := range 30 {
+		results := make(chan response, 2)
+		go func() { results <- editUser(t, srv, admin, otherID, map[string]any{"role": "member"}) }()
+		go func() { results <- editUser(t, srv, other, adminID, map[string]any{"role": "member"}) }()
+		statuses := map[int]int{}
+		for range 2 {
+			statuses[(<-results).Status]++
+		}
+		// Whichever went first wins. The other is refused: 409 if both got
+		// past sign-in (the last-admin guard), 403 if its sender was already
+		// demoted. Never a failure, and never both.
+		if statuses[http.StatusOK] != 1 || statuses[http.StatusConflict]+statuses[http.StatusForbidden] != 1 {
+			t.Fatalf("round %d: statuses %v, want one 200 and one 409 or 403", round, statuses)
+		}
+		// Promote whoever was demoted again, through the remaining admin.
+		for _, c := range []*http.Cookie{admin, other} {
+			for _, id := range []string{adminID, otherID} {
+				call(t, srv.URL, "PATCH", "/api/v1/users/"+id, map[string]any{"role": "admin"}, c)
+			}
+		}
 	}
 }

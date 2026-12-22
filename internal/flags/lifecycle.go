@@ -86,7 +86,7 @@ func (s *Service) setArchived(ctx context.Context, by audit.Actor, projectKey, f
 		return bumpAndNotify(ctx, tx, envIDs)
 	})
 	if err != nil {
-		return Flag{}, wrap(c.doing, err)
+		return Flag{}, apperr.Wrap(c.doing, err)
 	}
 	s.changed(ctx, envIDs)
 	return f, nil
@@ -143,7 +143,7 @@ func (s *Service) GetFlag(ctx context.Context, projectKey, flagKey string) (Flag
 		return err
 	})
 	if err != nil {
-		return Flag{}, wrap("reading flag", err)
+		return Flag{}, apperr.Wrap("reading flag", err)
 	}
 	return f, nil
 }
@@ -184,7 +184,7 @@ func (s *Service) EditFlag(ctx context.Context, by audit.Actor, projectKey, flag
 		})
 	})
 	if err != nil {
-		return Flag{}, wrap("editing flag", err)
+		return Flag{}, apperr.Wrap("editing flag", err)
 	}
 	return f, nil
 }
@@ -212,7 +212,7 @@ func (s *Service) DeleteFlag(ctx context.Context, by audit.Actor, projectKey, fl
 		})
 	})
 	if err != nil {
-		return wrap("deleting flag", err)
+		return apperr.Wrap("deleting flag", err)
 	}
 	return nil
 }

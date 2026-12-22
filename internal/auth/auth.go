@@ -143,11 +143,3 @@ func isUniqueViolation(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23505"
 }
-
-// wrap adds context to unexpected errors, leaving apperr kinds as they are.
-func wrap(doing string, err error) error {
-	if err == nil || apperr.IsKnown(err) {
-		return err
-	}
-	return fmt.Errorf("%s: %w", doing, err)
-}
