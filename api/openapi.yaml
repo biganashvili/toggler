@@ -144,6 +144,26 @@ paths:
           $ref: "#/components/responses/Problem"
 
   /api/v1/projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      summary: List the projects in use, by key.
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: One page of projects.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectPage"
+        "400":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
     post:
       tags: [projects]
       operationId: createProject
@@ -170,16 +190,107 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/projects/{project}:
+    parameters:
+      - $ref: "#/components/parameters/project"
+    get:
+      tags: [projects]
+      operationId: getProject
+      summary: Read a project with its environments, in order.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDetail"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      tags: [projects]
+      operationId: editProject
+      summary: Rename a project. Its key never changes.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectEdit"
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects/{project}/archive:
+    parameters:
+      - $ref: "#/components/parameters/project"
+    post:
+      tags: [projects]
+      operationId: archiveProject
+      summary: Stop serving a project, for good. Admin only.
+      description: >
+        Every environment stops being served: the project's SDK keys are
+        refused with 401, so providers keep the values they last had. The
+        project disappears from the API, and its key stays taken. There is
+        no restore.
+      security:
+        - session: []
+      responses:
+        "204":
+          description: Archived.
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/projects/{project}/environments:
     parameters:
       - $ref: "#/components/parameters/project"
+    get:
+      tags: [projects]
+      operationId: listEnvironments
+      summary: List a project's environments, in order.
+      description: A project has few environments, so this is always a single page.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Every environment of the project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvironmentPage"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
     post:
       tags: [projects]
       operationId: createEnvironment
       summary: Add an environment to a project.
       description: >
         The environment goes after the existing ones. Every flag gets the
-        value it has in the project's first environment.
+        value it has in the source environment: `source` if given, else the
+        project's first environment by order. Its snapshot is served at once.
       security:
         - session: []
       requestBody:
@@ -198,6 +309,42 @@ paths:
         "404":
           $ref: "#/components/responses/Problem"
         "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects/{project}/environments/{env}:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - $ref: "#/components/parameters/env"
+    patch:
+      tags: [projects]
+      operationId: editEnvironment
+      summary: Rename an environment or move it.
+      description: >
+        Moving an environment to a position renumbers every environment of
+        the project 1..N. The first environment is the default source of
+        values for a new one. Protection settings come with change requests.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnvironmentEdit"
+      responses:
+        "200":
+          description: The environment.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Environment"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
           $ref: "#/components/responses/Problem"
         "422":
           $ref: "#/components/responses/Problem"
@@ -720,6 +867,61 @@ components:
           type: string
           format: date-time
 
+    ProjectPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Project"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as cursor to get the next page; null on the last page.
+
+    ProjectDetail:
+      allOf:
+        - $ref: "#/components/schemas/Project"
+        - type: object
+          required: [environments]
+          properties:
+            environments:
+              type: array
+              items:
+                $ref: "#/components/schemas/Environment"
+
+    ProjectEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: Must not be blank.
+
+    EnvironmentPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Environment"
+        next_cursor:
+          type: "null"
+          description: Always null; every environment is on the one page.
+
+    EnvironmentEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: Must not be blank.
+        position:
+          type: integer
+          minimum: 1
+          description: The 1-based place among the project's environments.
+
     NewEnvironment:
       type: object
       required: [key]
@@ -731,6 +933,11 @@ components:
         name:
           type: string
           description: Defaults to the key.
+        source:
+          type: string
+          description: >
+            The key of the environment whose values every flag starts with.
+            Defaults to the project's first environment by order.
 
     Environment:
       type: object

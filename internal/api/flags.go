@@ -23,12 +23,84 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, p)
 }
 
-func (h *Handler) createEnvironment(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Key, Name string }
+func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
+	q, err := listQuery(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	page, err := h.flags.ListProjects(r.Context(), q)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
+	p, err := h.flags.GetProject(r.Context(), r.PathValue("project"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (h *Handler) editProject(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name *string `json:"name"`
+	}
 	if !h.decode(w, r, &in) {
 		return
 	}
-	e, err := h.flags.CreateEnvironment(r.Context(), actor(r), r.PathValue("project"), in.Key, in.Name)
+	p, err := h.flags.EditProject(r.Context(), actor(r), r.PathValue("project"), in.Name)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (h *Handler) archiveProject(w http.ResponseWriter, r *http.Request) {
+	if err := h.flags.ArchiveProject(r.Context(), actor(r), r.PathValue("project")); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) listEnvironments(w http.ResponseWriter, r *http.Request) {
+	page, err := h.flags.ListEnvironments(r.Context(), r.PathValue("project"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) editEnvironment(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name     *string `json:"name"`
+		Position *int    `json:"position"`
+	}
+	if !h.decode(w, r, &in) {
+		return
+	}
+	e, err := h.flags.EditEnvironment(r.Context(), actor(r), r.PathValue("project"), r.PathValue("env"),
+		flags.EnvironmentEdit{Name: in.Name, Position: in.Position})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+func (h *Handler) createEnvironment(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Key, Name, Source string }
+	if !h.decode(w, r, &in) {
+		return
+	}
+	e, err := h.flags.CreateEnvironment(r.Context(), actor(r), r.PathValue("project"), in.Key, in.Name, in.Source)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -56,13 +128,13 @@ func (h *Handler) createFlag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listFlags(w http.ResponseWriter, r *http.Request) {
-	q := flags.FlagQuery{Cursor: r.URL.Query().Get("cursor")}
+	var q flags.FlagQuery
 	var err error
 	if q.Archived, err = boolParam(r, "archived", false); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if q.Limit, err = intParam(r, "limit", flags.DefaultLimit); err != nil {
+	if q.ListQuery, err = listQuery(r); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -194,4 +266,10 @@ func intParam(r *http.Request, name string, def int) (int, error) {
 		return 0, apperr.BadRequest("%s must be a whole number", name)
 	}
 	return n, nil
+}
+
+// listQuery reads the limit and cursor of a paged list.
+func listQuery(r *http.Request) (flags.ListQuery, error) {
+	limit, err := intParam(r, "limit", flags.DefaultLimit)
+	return flags.ListQuery{Limit: limit, Cursor: r.URL.Query().Get("cursor")}, err
 }

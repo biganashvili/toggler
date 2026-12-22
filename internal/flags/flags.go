@@ -120,8 +120,9 @@ func (s *Service) CreateProject(ctx context.Context, by audit.Actor, key, name s
 }
 
 // CreateEnvironment adds an environment to a project, after the existing
-// ones. Every flag gets the value it has in the project's first environment.
-func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, projectKey, key, name string) (Environment, error) {
+// ones. Every flag gets the value it has in the source environment: the one
+// with key source, or the project's first environment when source is empty.
+func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, projectKey, key, name, source string) (Environment, error) {
 	if err := validSlugKey(key); err != nil {
 		return Environment{}, err
 	}
@@ -129,6 +130,17 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, projectKey)
 		if err != nil {
+			return err
+		}
+		var sourceID *uuid.UUID
+		err = tx.QueryRow(ctx,
+			`SELECT id FROM environments WHERE project_id = $1 AND ($2 = '' OR key = $2)
+			  ORDER BY sort_order, created_at LIMIT 1`,
+			projectID, source).Scan(&sourceID)
+		if errors.Is(err, pgx.ErrNoRows) && source != "" {
+			return apperr.Invalid("source", fmt.Sprintf("must be an environment of project %q", projectKey))
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		err = tx.QueryRow(ctx,
@@ -146,10 +158,8 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 			`INSERT INTO flag_values (flag_id, environment_id, value)
 			 SELECT v.flag_id, $1, v.value
 			   FROM flag_values v
-			  WHERE v.environment_id = (SELECT id FROM environments
-			                             WHERE project_id = $2 AND id <> $1
-			                             ORDER BY sort_order LIMIT 1)`,
-			e.ID, projectID)
+			  WHERE v.environment_id = $2`,
+			e.ID, sourceID)
 		if err != nil {
 			return err
 		}
