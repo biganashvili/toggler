@@ -49,12 +49,14 @@ type Project struct {
 
 // Environment is a place flags are served from, e.g. prod.
 type Environment struct {
-	ID        uuid.UUID `json:"id"`
-	Key       string    `json:"key"`
-	Name      string    `json:"name"`
-	SortOrder int       `json:"sort_order"`
-	Version   int64     `json:"version"`
-	CreatedAt time.Time `json:"created_at"`
+	ID                uuid.UUID `json:"id"`
+	Key               string    `json:"key"`
+	Name              string    `json:"name"`
+	SortOrder         int       `json:"sort_order"`
+	Protected         bool      `json:"protected"`          // value changes need change requests (PLAN A3)
+	RequiredApprovals int       `json:"required_approvals"` // approvals a change request needs
+	Version           int64     `json:"version"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 // Flag is defined once per project, with a value per environment.
@@ -132,7 +134,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 		return Environment{}, err
 	}
 	key, source := ne.Key, ne.Source
-	e := Environment{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(ne.Name, key), Version: 1}
+	e := Environment{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(ne.Name, key), RequiredApprovals: 1, Version: 1}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, projectKey)
 		if err != nil {

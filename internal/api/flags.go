@@ -128,6 +128,7 @@ func (h *Handler) setValue(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Value            json.RawMessage `json:"value"`
 		ExpectedRevision *int64          `json:"expected_revision"`
+		Comment          string          `json:"comment"`
 	}
 	if !h.decode(w, r, &in) {
 		return
@@ -136,13 +137,17 @@ func (h *Handler) setValue(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, apperr.Invalid("expected_revision", "is required: send the revision you last saw"))
 		return
 	}
-	v, err := h.flags.SetValue(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"), r.PathValue("env"),
-		in.Value, *in.ExpectedRevision)
+	change, err := h.flags.SetValue(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"), r.PathValue("env"),
+		in.Value, *in.ExpectedRevision, in.Comment)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, v)
+	if change.Requested != nil {
+		writeJSON(w, http.StatusAccepted, change.Requested)
+		return
+	}
+	writeJSON(w, http.StatusOK, change.Applied)
 }
 
 // boolParam reads an optional true/false query parameter.

@@ -53,6 +53,13 @@ func BadRequest(format string, args ...any) error {
 	return &BadRequestError{Msg: fmt.Sprintf(format, args...)}
 }
 
+// ErrForbidden means the caller may not do this, whoever they are signed in
+// as; e.g. approving their own change request.
+var ErrForbidden = errors.New("forbidden")
+
+// Forbidden reports why the caller may not do this.
+func Forbidden(why string) error { return fmt.Errorf("%s: %w", why, ErrForbidden) }
+
 // Wrap adds context to an unexpected error, leaving nil and this package's
 // kinds as they are so the API can map them.
 func Wrap(doing string, err error) error {
@@ -67,5 +74,5 @@ func IsKnown(err error) bool {
 	var invalid *InvalidError
 	var conflict *ConflictError
 	var bad *BadRequestError
-	return errors.Is(err, ErrNotFound) || errors.As(err, &invalid) || errors.As(err, &conflict) || errors.As(err, &bad)
+	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) || errors.As(err, &invalid) || errors.As(err, &conflict) || errors.As(err, &bad)
 }

@@ -68,6 +68,11 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/archive", h.requireUser(h.archiveFlag))
 	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/restore", h.requireUser(h.restoreFlag))
 	h.mux.Handle("PUT /api/v1/projects/{project}/flags/{flag}/values/{env}", h.requireUser(h.setValue))
+	h.mux.Handle("GET /api/v1/change-requests", h.requireUser(h.listChangeRequests))
+	h.mux.Handle("GET /api/v1/change-requests/{id}", h.requireUser(h.getChangeRequest))
+	h.mux.Handle("POST /api/v1/change-requests/{id}/approve", h.requireUser(h.approveChangeRequest))
+	h.mux.Handle("POST /api/v1/change-requests/{id}/reject", h.requireUser(h.rejectChangeRequest))
+	h.mux.Handle("POST /api/v1/change-requests/{id}/cancel", h.requireUser(h.cancelChangeRequest))
 	h.mux.Handle("POST /api/v1/projects/{project}/environments/{env}/sdk-keys", h.requireAdmin(h.createSDKKey))
 	h.mux.Handle("DELETE /api/v1/projects/{project}/environments/{env}/sdk-keys/{id}", h.requireAdmin(h.revokeSDKKey))
 	h.handler = h.limitPerIP(problemForUnrouted(h.mux))
@@ -152,6 +157,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		WriteProblem(w, http.StatusUnprocessableEntity, invalid.Error())
 	case errors.As(err, &conflict):
 		writeProblemWith(w, http.StatusConflict, conflict.Error(), conflict.Extensions)
+	case errors.Is(err, apperr.ErrForbidden):
+		WriteProblem(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, apperr.ErrNotFound):
 		WriteProblem(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, auth.ErrBadCredentials), errors.Is(err, auth.ErrNoSession):

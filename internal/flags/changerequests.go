@@ -1,0 +1,398 @@
+package flags
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/biganashvili/toggler/internal/paging"
+)
+
+// changeRequestTTL is how long a change request waits for review
+// (SPEC §2 [spec decision]).
+const changeRequestTTL = 14 * 24 * time.Hour
+
+// Change request statuses (SPEC §6). There is no "approved": the approval
+// that reaches the required count applies the change.
+const (
+	StatusPending   = "pending"
+	StatusApplied   = "applied"
+	StatusRejected  = "rejected"
+	StatusStale     = "stale"
+	StatusCancelled = "cancelled"
+	StatusExpired   = "expired"
+)
+
+var statuses = []string{StatusPending, StatusApplied, StatusRejected, StatusStale, StatusCancelled, StatusExpired}
+
+// Person is a user as a change request shows them.
+type Person struct {
+	ID    uuid.UUID `json:"id"`
+	Email string    `json:"email"`
+}
+
+// Review is one person's decision on a change request.
+type Review struct {
+	By        Person    `json:"by"`
+	Decision  string    `json:"decision"` // approve or reject
+	Comment   string    `json:"comment"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ChangeRequest is a change to a protected environment waiting for, or
+// done with, review. Its base and proposed values are the diff.
+type ChangeRequest struct {
+	ID                uuid.UUID       `json:"id"`
+	Kind              string          `json:"kind"`
+	Project           string          `json:"project"`
+	Flag              string          `json:"flag"`
+	Environment       *string         `json:"environment"`
+	Status            string          `json:"status"`
+	Comment           string          `json:"comment"`
+	BaseRevision      *int64          `json:"base_revision"`
+	BaseValue         json.RawMessage `json:"base_value"`
+	ProposedValue     json.RawMessage `json:"proposed_value"`
+	RequiredApprovals int             `json:"required_approvals"`
+	RequestedBy       Person          `json:"requested_by"`
+	Reviews           []Review        `json:"reviews"`
+	CreatedAt         time.Time       `json:"created_at"`
+	ExpiresAt         time.Time       `json:"expires_at"`
+	AppliedAt         *time.Time      `json:"applied_at"`
+	AppliedBy         *Person         `json:"applied_by"`
+}
+
+// ChangeRequestQuery selects one page of change requests, newest first.
+type ChangeRequestQuery struct {
+	paging.Query
+	Status, Project, Environment string // empty for any
+}
+
+// requestValue records a pending request to set a locked value.
+func (s *Service) requestValue(ctx context.Context, tx pgx.Tx, by audit.Actor, r valueRow, value json.RawMessage, comment string) (ChangeRequest, error) {
+	id := uuid.Must(uuid.NewV7())
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO change_requests (id, kind, flag_id, environment_id, requested_by_user_id, comment,
+		                              base_revision, base_value, proposed_value, expires_at)
+		 VALUES ($1, 'set_value', $2, $3, $4, $5, $6, $7, $8, now() + $9::interval)`,
+		id, r.flagID, r.envID, by.UserID, comment, r.v.Revision, r.v.Value, value, changeRequestTTL); err != nil {
+		return ChangeRequest{}, err
+	}
+	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		Action: "change_request.created", TargetType: "change_request", TargetID: id,
+		ProjectID: &r.projectID, EnvironmentID: &r.envID,
+		Before: r.v.Value, After: value,
+	}); err != nil {
+		return ChangeRequest{}, err
+	}
+	return s.readRequest(ctx, tx, id)
+}
+
+// GetChangeRequest returns one change request.
+func (s *Service) GetChangeRequest(ctx context.Context, id uuid.UUID) (ChangeRequest, error) {
+	var cr ChangeRequest
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		cr, err = s.readRequest(ctx, tx, id)
+		return err
+	})
+	return cr, apperr.Wrap("reading change request", err)
+}
+
+// ListChangeRequests returns one page of change requests, newest first.
+func (s *Service) ListChangeRequests(ctx context.Context, q ChangeRequestQuery) (paging.Page[ChangeRequest], error) {
+	after, err := q.After()
+	if err != nil {
+		return paging.Page[ChangeRequest]{}, err
+	}
+	var before *uuid.UUID
+	if after != "" {
+		id, err := uuid.Parse(after)
+		if err != nil {
+			return paging.Page[ChangeRequest]{}, apperr.BadRequest("cursor is not one this server gave out")
+		}
+		before = &id
+	}
+	if q.Status != "" && !slices.Contains(statuses, q.Status) {
+		return paging.Page[ChangeRequest]{}, apperr.BadRequest("status must be one of %v", statuses)
+	}
+	var items []ChangeRequest
+	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, requestSelect+`
+			  AND ($2::uuid IS NULL OR cr.id < $2)
+			  AND ($3 = '' OR cr.status = $3)
+			  AND ($4 = '' OR p.key = $4)
+			  AND ($5 = '' OR e.key = $5)
+			ORDER BY cr.id DESC LIMIT $6`,
+			s.tenant.ID, before, q.Status, q.Project, q.Environment, q.Limit+1)
+		if err != nil {
+			return err
+		}
+		if items, err = pgx.CollectRows(rows, scanRequest); err != nil {
+			return err
+		}
+		return s.addReviews(ctx, tx, items)
+	})
+	if err != nil {
+		return paging.Page[ChangeRequest]{}, apperr.Wrap("listing change requests", err)
+	}
+	return paging.Of(items, q.Query, func(cr ChangeRequest) string { return cr.ID.String() }), nil
+}
+
+// Approve records the caller's approval. The approval that reaches the
+// environment's required approvals applies the change in the same
+// transaction, after checking its base is still current (PLAN A3, A4). If
+// it isn't, the request goes stale and the error is a conflict.
+func (s *Service) Approve(ctx context.Context, by audit.Actor, id uuid.UUID, comment string) (ChangeRequest, error) {
+	var (
+		cr      ChangeRequest
+		stale   bool
+		applied *uuid.UUID
+	)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Lock the value before the request, as every value change does.
+		target, err := s.readRequest(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		r, err := s.lockValue(ctx, tx, `f.id = (SELECT flag_id FROM change_requests WHERE id = $2)
+			AND e.id = (SELECT environment_id FROM change_requests WHERE id = $2)`, target.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.NotFound("change request")
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.review(ctx, tx, by, id, "approve", comment); err != nil {
+			return err
+		}
+		if cr, err = s.readRequest(ctx, tx, id); err != nil {
+			return err
+		}
+		if approvals(cr) < cr.RequiredApprovals {
+			return nil
+		}
+		if r.archived || r.v.Revision != *cr.BaseRevision {
+			stale = true
+			_, err := tx.Exec(ctx, `UPDATE change_requests SET status = 'stale' WHERE id = $1`, id)
+			return err
+		}
+		if _, err := s.applyValue(ctx, tx, by, r, cr.ProposedValue, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE change_requests SET status = 'applied', applied_at = now(), applied_by_user_id = $2 WHERE id = $1`,
+			id, by.UserID); err != nil {
+			return err
+		}
+		var approvers []string
+		for _, rv := range cr.Reviews {
+			approvers = append(approvers, rv.By.Email)
+		}
+		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "change_request.applied", TargetType: "change_request", TargetID: id,
+			ProjectID: &r.projectID, EnvironmentID: &r.envID,
+			After: map[string]any{"requested_by": cr.RequestedBy.Email, "approved_by": approvers},
+		}); err != nil {
+			return err
+		}
+		applied = &r.envID
+		cr, err = s.readRequest(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return ChangeRequest{}, apperr.Wrap("approving change request", err)
+	}
+	if stale {
+		return ChangeRequest{}, apperr.Conflict("the value changed since this request was made; it is now stale and must be made again")
+	}
+	if applied != nil {
+		s.changed(ctx, []uuid.UUID{*applied})
+	}
+	return cr, nil
+}
+
+// Reject records the caller's rejection, which ends the request: one is
+// enough (SPEC §6 [spec decision]).
+func (s *Service) Reject(ctx context.Context, by audit.Actor, id uuid.UUID, comment string) (ChangeRequest, error) {
+	var cr ChangeRequest
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.review(ctx, tx, by, id, "reject", comment); err != nil {
+			return err
+		}
+		return s.resolve(ctx, tx, by, id, StatusRejected, &cr)
+	})
+	if err != nil {
+		return ChangeRequest{}, apperr.Wrap("rejecting change request", err)
+	}
+	return cr, nil
+}
+
+// Cancel withdraws a pending request; only its requester may.
+func (s *Service) Cancel(ctx context.Context, by audit.Actor, id uuid.UUID) (ChangeRequest, error) {
+	var cr ChangeRequest
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		pending, err := s.lockPending(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if pending.RequestedBy.ID != by.UserID {
+			return apperr.Forbidden("only the requester can cancel a change request")
+		}
+		return s.resolve(ctx, tx, by, id, StatusCancelled, &cr)
+	})
+	if err != nil {
+		return ChangeRequest{}, apperr.Wrap("cancelling change request", err)
+	}
+	return cr, nil
+}
+
+// review records a decision on a pending request by someone other than its
+// requester (PLAN A3, A6: an API token counts as its owner).
+func (s *Service) review(ctx context.Context, tx pgx.Tx, by audit.Actor, id uuid.UUID, decision, comment string) error {
+	pending, err := s.lockPending(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if pending.RequestedBy.ID == by.UserID {
+		return apperr.Forbidden("requesters can't review their own change requests")
+	}
+	_, err = tx.Exec(ctx,
+		`INSERT INTO change_request_reviews (change_request_id, user_id, decision, comment) VALUES ($1, $2, $3, $4)`,
+		id, by.UserID, decision, comment)
+	if isUniqueViolation(err) {
+		return apperr.Conflict("you have already reviewed this change request")
+	}
+	return err
+}
+
+// lockPending locks a request that is still open for review.
+func (s *Service) lockPending(ctx context.Context, tx pgx.Tx, id uuid.UUID) (ChangeRequest, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM change_requests WHERE id = $1 FOR UPDATE`, id); err != nil {
+		return ChangeRequest{}, err
+	}
+	cr, err := s.readRequest(ctx, tx, id)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	if cr.Status != StatusPending {
+		return ChangeRequest{}, apperr.Conflict("this change request is %s, not pending", cr.Status)
+	}
+	if !cr.ExpiresAt.After(time.Now()) {
+		return ChangeRequest{}, apperr.Conflict("this change request has expired")
+	}
+	return cr, nil
+}
+
+// resolve ends a pending request with a status, audits it and reads it
+// back into cr.
+func (s *Service) resolve(ctx context.Context, tx pgx.Tx, by audit.Actor, id uuid.UUID, status string, cr *ChangeRequest) error {
+	if _, err := tx.Exec(ctx, `UPDATE change_requests SET status = $2 WHERE id = $1`, id, status); err != nil {
+		return err
+	}
+	read, err := s.readRequest(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	*cr = read
+	return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		Action: "change_request." + status, TargetType: "change_request", TargetID: id,
+	})
+}
+
+func approvals(cr ChangeRequest) int {
+	n := 0
+	for _, rv := range cr.Reviews {
+		if rv.Decision == "approve" {
+			n++
+		}
+	}
+	return n
+}
+
+// requestSelect reads change requests of this tenant ($1); callers add
+// conditions starting with AND.
+const requestSelect = `
+	SELECT cr.id, cr.kind, p.key, f.key, e.key, cr.status, cr.comment,
+	       cr.base_revision, cr.base_value, cr.proposed_value, coalesce(e.required_approvals, 1),
+	       rq.id, rq.email, cr.created_at, cr.expires_at, cr.applied_at, ap.id, ap.email
+	  FROM change_requests cr
+	  JOIN flags f         ON f.id = cr.flag_id
+	  JOIN projects p      ON p.id = f.project_id
+	  LEFT JOIN environments e ON e.id = cr.environment_id
+	  JOIN users rq        ON rq.id = cr.requested_by_user_id
+	  LEFT JOIN users ap   ON ap.id = cr.applied_by_user_id
+	 WHERE p.tenant_id = $1`
+
+func scanRequest(row pgx.CollectableRow) (ChangeRequest, error) {
+	var (
+		cr      ChangeRequest
+		apID    *uuid.UUID
+		apEmail *string
+	)
+	err := row.Scan(&cr.ID, &cr.Kind, &cr.Project, &cr.Flag, &cr.Environment, &cr.Status, &cr.Comment,
+		&cr.BaseRevision, &cr.BaseValue, &cr.ProposedValue, &cr.RequiredApprovals,
+		&cr.RequestedBy.ID, &cr.RequestedBy.Email, &cr.CreatedAt, &cr.ExpiresAt, &cr.AppliedAt, &apID, &apEmail)
+	if apID != nil {
+		cr.AppliedBy = &Person{ID: *apID, Email: *apEmail}
+	}
+	cr.Reviews = []Review{}
+	return cr, err
+}
+
+// readRequest reads one change request with its reviews.
+func (s *Service) readRequest(ctx context.Context, tx pgx.Tx, id uuid.UUID) (ChangeRequest, error) {
+	rows, err := tx.Query(ctx, requestSelect+` AND cr.id = $2`, s.tenant.ID, id)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	cr, err := pgx.CollectExactlyOneRow(rows, scanRequest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ChangeRequest{}, apperr.NotFound("change request")
+	}
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	one := []ChangeRequest{cr}
+	if err := s.addReviews(ctx, tx, one); err != nil {
+		return ChangeRequest{}, err
+	}
+	return one[0], nil
+}
+
+// addReviews fills in the reviews of each request, oldest first.
+func (s *Service) addReviews(ctx context.Context, tx pgx.Tx, crs []ChangeRequest) error {
+	if len(crs) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(crs))
+	at := map[uuid.UUID]int{}
+	for i, cr := range crs {
+		ids[i], at[cr.ID] = cr.ID, i
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT r.change_request_id, u.id, u.email, r.decision, r.comment, r.created_at
+		   FROM change_request_reviews r JOIN users u ON u.id = r.user_id
+		  WHERE r.change_request_id = ANY($1) ORDER BY r.created_at`, ids)
+	if err != nil {
+		return err
+	}
+	var crID uuid.UUID
+	var rv Review
+	_, err = pgx.ForEachRow(rows, []any{&crID, &rv.By.ID, &rv.By.Email, &rv.Decision, &rv.Comment, &rv.CreatedAt}, func() error {
+		i := at[crID]
+		crs[i].Reviews = append(crs[i].Reviews, rv)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("reading reviews: %w", err)
+	}
+	return nil
+}

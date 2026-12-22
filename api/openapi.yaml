@@ -478,7 +478,7 @@ paths:
       description: >
         Moving an environment to a position renumbers every environment of
         the project 1..N. The first environment is the default source of
-        values for a new one. Protection settings come with change requests.
+        values for a new one. Only admins may change protection settings.
       security:
         - session: []
       requestBody:
@@ -496,7 +496,11 @@ paths:
                 $ref: "#/components/schemas/Environment"
         "400":
           $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
         "404":
+          $ref: "#/components/responses/Problem"
+        "409":
           $ref: "#/components/responses/Problem"
         "422":
           $ref: "#/components/responses/Problem"
@@ -715,7 +719,9 @@ paths:
         Send the revision you last saw as expected_revision. If the value has
         changed since, nothing changes and the 409 problem carries the current
         value and revision. Every change bumps the environment's version and
-        is recorded in the audit log.
+        is recorded in the audit log. In a protected environment the change
+        becomes a pending change request instead (202), which applies once
+        approved.
       security:
         - session: []
       requestBody:
@@ -731,19 +737,179 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FlagValue"
+        "202":
+          description: The environment is protected; the pending change request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
           description: >
             The value changed since expected_revision (the problem carries
-            `current`), the flag is archived, or the environment is protected. Changes to protected
-            environments will go through change requests; until those exist
-            they are refused.
+            `current`), or the flag is archived.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/RevisionConflict"
         "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/change-requests:
+    get:
+      tags: [change-requests]
+      operationId: listChangeRequests
+      summary: List change requests, newest first.
+      security:
+        - session: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ChangeRequestStatus"
+        - name: project
+          in: query
+          description: A project key.
+          schema:
+            type: string
+        - name: env
+          in: query
+          description: An environment key.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: One page of change requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequestPage"
+        "400":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/change-requests/{id}:
+    parameters:
+      - $ref: "#/components/parameters/changeRequestID"
+    get:
+      tags: [change-requests]
+      operationId: getChangeRequest
+      summary: Read a change request with its reviews.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The change request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/change-requests/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/changeRequestID"
+    post:
+      tags: [change-requests]
+      operationId: approveChangeRequest
+      summary: Approve a change request.
+      description: >
+        Anyone but the requester may approve (403 for the requester). The
+        approval that reaches required_approvals applies the change at once,
+        if its base revision is still current; if not, the request becomes
+        stale and this returns 409.
+      security:
+        - session: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewComment"
+      responses:
+        "200":
+          description: The change request after the review.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/change-requests/{id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/changeRequestID"
+    post:
+      tags: [change-requests]
+      operationId: rejectChangeRequest
+      summary: Reject a change request.
+      description: >
+        Anyone but the requester may reject (403 for the requester). One
+        rejection ends the request.
+      security:
+        - session: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewComment"
+      responses:
+        "200":
+          description: The change request after the review.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/change-requests/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/changeRequestID"
+    post:
+      tags: [change-requests]
+      operationId: cancelChangeRequest
+      summary: Withdraw a pending change request. Requester only.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The cancelled change request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
@@ -906,6 +1072,13 @@ components:
       name: cursor
       in: query
       description: The next_cursor of the previous page.
+      schema:
+        type: string
+    changeRequestID:
+      name: id
+      in: path
+      required: true
+      description: The change request's id.
       schema:
         type: string
     userID:
@@ -1156,6 +1329,15 @@ components:
           type: integer
           minimum: 1
           description: The 1-based place among the project's environments.
+        protected:
+          type: boolean
+          description: >
+            Admin only. true makes value changes here go through change
+            requests. Turning protection off is not available yet (409).
+        required_approvals:
+          type: integer
+          minimum: 1
+          description: Admin only. Approvals a change request here needs.
 
     NewEnvironment:
       type: object
@@ -1176,7 +1358,7 @@ components:
 
     Environment:
       type: object
-      required: [id, key, name, sort_order, version, created_at]
+      required: [id, key, name, sort_order, protected, required_approvals, version, created_at]
       properties:
         id:
           type: string
@@ -1187,6 +1369,13 @@ components:
           type: string
         sort_order:
           type: integer
+        protected:
+          type: boolean
+          description: Value changes here go through change requests.
+        required_approvals:
+          type: integer
+          minimum: 1
+          description: Approvals a change request here needs before it applies.
         version:
           type: integer
           format: int64
@@ -1278,6 +1467,111 @@ components:
           type: integer
           format: int64
           description: The revision the caller last saw.
+        comment:
+          type: string
+          description: Why; shown on the change request in a protected environment.
+
+    Person:
+      type: object
+      required: [id, email]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+
+    Review:
+      type: object
+      required: [by, decision, comment, created_at]
+      properties:
+        by:
+          $ref: "#/components/schemas/Person"
+        decision:
+          type: string
+          enum: [approve, reject]
+        comment:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    ChangeRequestStatus:
+      type: string
+      enum: [pending, applied, rejected, stale, cancelled, expired]
+
+    ChangeRequest:
+      type: object
+      required: [id, kind, project, flag, environment, status, comment, base_revision, base_value,
+                 proposed_value, required_approvals, requested_by, reviews, created_at, expires_at,
+                 applied_at, applied_by]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [set_value, archive]
+        project:
+          type: string
+        flag:
+          type: string
+        environment:
+          type: [string, "null"]
+          description: null for archive requests, which cover the whole flag.
+        status:
+          $ref: "#/components/schemas/ChangeRequestStatus"
+        comment:
+          type: string
+        base_revision:
+          type: [integer, "null"]
+          format: int64
+          description: The value's revision when requested; the change applies only if it still is.
+        base_value:
+          description: The value when requested. With proposed_value, the diff.
+        proposed_value:
+          description: The value the request sets.
+        required_approvals:
+          type: integer
+          description: Approvals needed, as the environment now requires.
+        requested_by:
+          $ref: "#/components/schemas/Person"
+        reviews:
+          type: array
+          items:
+            $ref: "#/components/schemas/Review"
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        applied_at:
+          type: [string, "null"]
+          format: date-time
+        applied_by:
+          oneOf:
+            - $ref: "#/components/schemas/Person"
+            - type: "null"
+
+    ChangeRequestPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChangeRequest"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as cursor to get the next page; null on the last page.
+
+    ReviewComment:
+      type: object
+      additionalProperties: false
+      properties:
+        comment:
+          type: string
 
     FlagValue:
       type: object

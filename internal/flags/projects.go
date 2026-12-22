@@ -130,7 +130,7 @@ func (s *Service) readProject(ctx context.Context, q querier, key string, lock b
 // environments reads a project's environments in order.
 func environments(ctx context.Context, tx pgx.Tx, projectID uuid.UUID) ([]Environment, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT id, key, name, sort_order, version, created_at FROM environments
+		`SELECT id, key, name, sort_order, protected, required_approvals, version, created_at FROM environments
 		  WHERE project_id = $1 ORDER BY sort_order, created_at`, projectID)
 	if err != nil {
 		return nil, err
@@ -138,11 +138,19 @@ func environments(ctx context.Context, tx pgx.Tx, projectID uuid.UUID) ([]Enviro
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Environment])
 }
 
-// EnvironmentEdit renames an environment, moves it, or both; nil leaves a
-// field as it is.
+// EnvironmentEdit renames an environment, moves it or changes its
+// protection; nil leaves a field as it is. Protection is the caller's to
+// restrict to admins.
 type EnvironmentEdit struct {
-	Name     *string
-	Position *int // 1-based place among the project's environments
+	Name              *string
+	Position          *int // 1-based place among the project's environments
+	Protected         *bool
+	RequiredApprovals *int
+}
+
+// ChangesProtection reports whether the edit touches protection settings.
+func (e EnvironmentEdit) ChangesProtection() bool {
+	return e.Protected != nil || e.RequiredApprovals != nil
 }
 
 // EditEnvironment renames or moves an environment. Moving renumbers every
@@ -152,6 +160,9 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 	name, err := editedName(e.Name)
 	if err != nil {
 		return Environment{}, err
+	}
+	if e.RequiredApprovals != nil && *e.RequiredApprovals < 1 {
+		return Environment{}, apperr.Invalid("required_approvals", "must be at least 1")
 	}
 	var edited Environment
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -188,6 +199,9 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 				}
 			}
 			edited.SortOrder = *e.Position
+		}
+		if err := s.protect(ctx, tx, by, projectID, &edited, e); err != nil {
+			return err
 		}
 		if !renamed && !moved {
 			return nil
@@ -249,4 +263,35 @@ func (s *Service) ArchiveProject(ctx context.Context, by audit.Actor, key string
 	}
 	s.changed(ctx, envIDs)
 	return nil
+}
+
+// protect applies an edit's protection settings to env, auditing them
+// separately from renames and moves.
+func (s *Service) protect(ctx context.Context, tx pgx.Tx, by audit.Actor, projectID uuid.UUID, env *Environment, e EnvironmentEdit) error {
+	before := *env
+	if e.Protected != nil {
+		// Turning protection off must be audited as an emergency and fire
+		// the webhook (PLAN A8), which come with #25. Until then, refuse
+		// rather than turn it off silently.
+		if before.Protected && !*e.Protected {
+			return apperr.Conflict("turning protection off is not available yet")
+		}
+		env.Protected = *e.Protected
+	}
+	if e.RequiredApprovals != nil {
+		env.RequiredApprovals = *e.RequiredApprovals
+	}
+	if env.Protected == before.Protected && env.RequiredApprovals == before.RequiredApprovals {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE environments SET protected = $2, required_approvals = $3 WHERE id = $1`,
+		env.ID, env.Protected, env.RequiredApprovals); err != nil {
+		return err
+	}
+	return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		Action: "environment.protection_changed", TargetType: "environment", TargetID: env.ID,
+		ProjectID: &projectID, EnvironmentID: &env.ID,
+		Before: map[string]any{"protected": before.Protected, "required_approvals": before.RequiredApprovals},
+		After:  map[string]any{"protected": env.Protected, "required_approvals": env.RequiredApprovals},
+	})
 }

@@ -1,0 +1,310 @@
+package e2e
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/biganashvili/toggler/internal/servertest"
+)
+
+// protect marks environment env of project shop protected, needing
+// approvals approvals, as the admin.
+func protect(t *testing.T, srv *servertest.Server, admin *http.Cookie, env string, approvals int) {
+	t.Helper()
+	r := call(t, srv.URL, "PATCH", "/api/v1/projects/shop/environments/"+env,
+		map[string]any{"protected": true, "required_approvals": approvals}, admin)
+	wantStatus(t, r, http.StatusOK)
+}
+
+func TestAdminsCanProtectAnEnvironmentButNotYetUnprotectIt(t *testing.T) {
+	srv, admin := adminSession(t, servertest.DefaultEnv(t))
+	shopProdSDKKey(t, srv, admin)
+	_, member := newUser(t, srv, admin, "dana@example.com", "member")
+	path := "/api/v1/projects/shop/environments/prod"
+
+	r := call(t, srv.URL, "GET", "/api/v1/projects/shop", nil, admin)
+	prod := r.Body["environments"].([]any)[0].(map[string]any)
+	if prod["protected"] != false || prod["required_approvals"] != 1.0 {
+		t.Fatalf("new environment = %v, want unprotected needing 1 approval", prod)
+	}
+
+	wantProblem(t, call(t, srv.URL, "PATCH", path, map[string]any{"protected": true}, member), http.StatusForbidden)
+	wantProblem(t, call(t, srv.URL, "PATCH", path, map[string]any{"required_approvals": 2}, member), http.StatusForbidden)
+	wantProblem(t, call(t, srv.URL, "PATCH", path, map[string]any{"required_approvals": 0}, admin), http.StatusUnprocessableEntity)
+
+	r = call(t, srv.URL, "PATCH", path, map[string]any{"protected": true, "required_approvals": 2}, admin)
+	wantStatus(t, r, http.StatusOK)
+	if r.Body["protected"] != true || r.Body["required_approvals"] != 2.0 {
+		t.Errorf("protected prod = %s, want protected needing 2 approvals", r.Raw)
+	}
+	// Members may still rename and reorder.
+	wantStatus(t, call(t, srv.URL, "PATCH", path, map[string]any{"name": "Production"}, member), http.StatusOK)
+	// Turning protection off fires the emergency webhook (A8), which comes
+	// with #25; until then it is refused.
+	wantProblem(t, call(t, srv.URL, "PATCH", path, map[string]any{"protected": false}, admin), http.StatusConflict)
+}
+
+// protectedShop sets up project shop with a protected prod (needing
+// approvals approvals) serving new-checkout = false, plus a member. It
+// returns the server, the admin and member sessions, and prod's SDK key.
+func protectedShop(t *testing.T, env servertest.Env, approvals int) (srv *servertest.Server, admin, member *http.Cookie, sdkKey string) {
+	t.Helper()
+	srv, admin = adminSession(t, env)
+	sdkKey = shopProdSDKKey(t, srv, admin)
+	mustCreate(t, srv, admin, "/api/v1/projects/shop/flags", map[string]any{"key": "new-checkout", "type": "boolean", "value": false})
+	protect(t, srv, admin, "prod", approvals)
+	_, member = newUser(t, srv, admin, "dana@example.com", "member")
+	return srv, admin, member, sdkKey
+}
+
+// requestChange PUTs value on prod as c with a comment and returns the 202
+// change request.
+func requestChange(t *testing.T, srv *servertest.Server, c *http.Cookie, value any, expectedRevision int) response {
+	t.Helper()
+	r := call(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/prod",
+		map[string]any{"value": value, "expected_revision": expectedRevision, "comment": "launch"}, c)
+	wantStatus(t, r, http.StatusAccepted)
+	return r
+}
+
+func TestAValueChangeOnAProtectedEnvironmentBecomesAPendingRequest(t *testing.T) {
+	srv, _, member, key := protectedShop(t, servertest.DefaultEnv(t), 1)
+
+	r := requestChange(t, srv, member, true, 1)
+	want := map[string]any{
+		"kind": "set_value", "status": "pending", "project": "shop", "flag": "new-checkout", "environment": "prod",
+		"base_revision": 1.0, "base_value": false, "proposed_value": true, "comment": "launch", "required_approvals": 1.0,
+	}
+	for k, v := range want {
+		if r.Body[k] != v {
+			t.Errorf("change request %s = %v, want %v", k, r.Body[k], v)
+		}
+	}
+	if by, _ := r.Body["requested_by"].(map[string]any); by["email"] != "dana@example.com" {
+		t.Errorf("requested_by = %v, want dana@example.com", r.Body["requested_by"])
+	}
+	created, _ := time.Parse(time.RFC3339, r.Body["created_at"].(string))
+	expires, _ := time.Parse(time.RFC3339, r.Body["expires_at"].(string))
+	if d := expires.Sub(created); d != 14*24*time.Hour {
+		t.Errorf("expires %v after creation, want 14 days", d)
+	}
+	if got := servedFlags(t, srv, key)["new-checkout"].Value; got != false {
+		t.Errorf("prod serves %v before approval, want false", got)
+	}
+
+	got := call(t, srv.URL, "GET", "/api/v1/change-requests/"+r.Body["id"].(string), nil, member)
+	wantStatus(t, got, http.StatusOK)
+	if got.Body["id"] != r.Body["id"] || got.Body["status"] != "pending" {
+		t.Errorf("GET change request = %s", got.Raw)
+	}
+
+	// A stale expected_revision is refused at once, as for a direct change.
+	wantProblem(t, call(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/prod",
+		map[string]any{"value": true, "expected_revision": 7}, member), http.StatusConflict)
+	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/change-requests/00000000-0000-0000-0000-000000000000", nil, member), http.StatusNotFound)
+}
+
+func crAction(t *testing.T, srv *servertest.Server, c *http.Cookie, cr response, action string) response {
+	t.Helper()
+	return call(t, srv.URL, "POST", "/api/v1/change-requests/"+cr.Body["id"].(string)+"/"+action, nil, c)
+}
+
+func TestTheRequesterCannotApproveOrRejectTheirOwnRequest(t *testing.T) {
+	srv, _, member, _ := protectedShop(t, servertest.DefaultEnv(t), 1)
+	cr := requestChange(t, srv, member, true, 1)
+
+	wantProblem(t, crAction(t, srv, member, cr, "approve"), http.StatusForbidden)
+	wantProblem(t, crAction(t, srv, member, cr, "reject"), http.StatusForbidden)
+}
+
+func TestTheApprovalThatReachesTheRequiredCountAppliesTheChange(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, admin, member, key := protectedShop(t, env, 2)
+	_, third := newUser(t, srv, admin, "eve@example.com", "member")
+	cr := requestChange(t, srv, member, true, 1)
+	version := snapshotVersion(t, srv, key)
+	conn := listen(t, env["DATABASE_URL"])
+
+	r := call(t, srv.URL, "POST", "/api/v1/change-requests/"+cr.Body["id"].(string)+"/approve",
+		map[string]any{"comment": "looks right"}, admin)
+	wantStatus(t, r, http.StatusOK)
+	if r.Body["status"] != "pending" || len(r.Body["reviews"].([]any)) != 1 {
+		t.Fatalf("after 1 of 2 approvals = %s, want pending with one review", r.Raw)
+	}
+	if got := servedFlags(t, srv, key)["new-checkout"].Value; got != false {
+		t.Fatalf("served %v after 1 of 2 approvals, want false", got)
+	}
+	wantProblem(t, crAction(t, srv, admin, cr, "approve"), http.StatusConflict) // once per person
+
+	r = crAction(t, srv, third, cr, "approve")
+	wantStatus(t, r, http.StatusOK)
+	if r.Body["status"] != "applied" || r.Body["applied_at"] == nil {
+		t.Fatalf("after 2 of 2 approvals = %s, want applied", r.Raw)
+	}
+	if by, _ := r.Body["applied_by"].(map[string]any); by["email"] != "eve@example.com" {
+		t.Errorf("applied_by = %v, want eve@example.com", r.Body["applied_by"])
+	}
+	if got := servedFlags(t, srv, key)["new-checkout"].Value; got != true {
+		t.Errorf("served %v after approval, want true", got)
+	}
+	if v := snapshotVersion(t, srv, key); v != version+1 {
+		t.Errorf("snapshot version %d → %d, want +1", version, v)
+	}
+	if got := nextNotification(t, conn, 2*time.Second); got == "" {
+		t.Error("applying notified nothing")
+	}
+	rows := auditRows(t, env["DATABASE_URL"], "change_request.applied")
+	if len(rows) != 1 || rows[0].ActorDisplay != "eve@example.com" ||
+		string(rows[0].After) != `{"approved_by": ["admin@example.com", "eve@example.com"], "requested_by": "dana@example.com"}` {
+		t.Errorf("audit change_request.applied = %+v, want requester and both approvers", rows)
+	}
+	if rows := auditRows(t, env["DATABASE_URL"], "flag.value.updated"); len(rows) != 1 || string(rows[0].After) != "true" {
+		t.Errorf("audit flag.value.updated = %+v, want one change to true", rows)
+	}
+	wantProblem(t, crAction(t, srv, admin, cr, "reject"), http.StatusConflict) // no longer pending
+}
+
+func TestOneRejectionEndsARequestAndTheRequesterCanCancel(t *testing.T) {
+	srv, admin, member, key := protectedShop(t, servertest.DefaultEnv(t), 2)
+
+	rejected := requestChange(t, srv, member, true, 1)
+	r := crAction(t, srv, admin, rejected, "reject")
+	wantStatus(t, r, http.StatusOK)
+	if r.Body["status"] != "rejected" {
+		t.Errorf("after one rejection = %s, want rejected", r.Raw)
+	}
+
+	cancelled := requestChange(t, srv, member, true, 1)
+	wantProblem(t, crAction(t, srv, admin, cancelled, "cancel"), http.StatusForbidden)
+	r = crAction(t, srv, member, cancelled, "cancel")
+	wantStatus(t, r, http.StatusOK)
+	if r.Body["status"] != "cancelled" {
+		t.Errorf("after cancelling = %s, want cancelled", r.Raw)
+	}
+	wantProblem(t, crAction(t, srv, admin, cancelled, "approve"), http.StatusConflict)
+	if got := servedFlags(t, srv, key)["new-checkout"].Value; got != false {
+		t.Errorf("served %v, want false: nothing was approved", got)
+	}
+}
+
+func TestApplyingAChangeMakesTheOtherPendingRequestsStale(t *testing.T) {
+	srv, admin, member, key := protectedShop(t, servertest.DefaultEnv(t), 1)
+	first := requestChange(t, srv, member, true, 1)
+	second := requestChange(t, srv, admin, true, 1)
+
+	wantStatus(t, crAction(t, srv, admin, first, "approve"), http.StatusOK)
+	got := call(t, srv.URL, "GET", "/api/v1/change-requests/"+second.Body["id"].(string), nil, admin)
+	if got.Body["status"] != "stale" {
+		t.Errorf("the other request = %s, want stale", got.Raw)
+	}
+	wantProblem(t, crAction(t, srv, member, second, "approve"), http.StatusConflict)
+	if v := servedFlags(t, srv, key)["new-checkout"].Value; v != true {
+		t.Errorf("served %v, want true", v)
+	}
+}
+
+func TestTheFinalApprovalRechecksTheBaseRevision(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, admin, member, key := protectedShop(t, env, 1)
+	cr := requestChange(t, srv, member, true, 1)
+	// The value changes behind the request's back, as an emergency override
+	// (#25) would: here, directly in the database.
+	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
+		`UPDATE flag_values SET value = 'false', revision = revision + 1`); err != nil {
+		t.Fatal(err)
+	}
+
+	wantProblem(t, crAction(t, srv, admin, cr, "approve"), http.StatusConflict)
+	got := call(t, srv.URL, "GET", "/api/v1/change-requests/"+cr.Body["id"].(string), nil, admin)
+	if got.Body["status"] != "stale" {
+		t.Errorf("after a failed re-check = %s, want stale", got.Raw)
+	}
+	if v := servedFlags(t, srv, key)["new-checkout"].Value; v != false {
+		t.Errorf("served %v, want false: a stale request must not apply", v)
+	}
+}
+
+func TestChangeRequestsAreListedNewestFirstAndFiltered(t *testing.T) {
+	srv, admin, member, _ := protectedShop(t, servertest.DefaultEnv(t), 1)
+	mustCreate(t, srv, admin, "/api/v1/projects/shop/environments", map[string]any{"key": "staging"})
+	protect(t, srv, admin, "staging", 1)
+	first := requestChange(t, srv, member, true, 1)
+	wantStatus(t, crAction(t, srv, member, first, "cancel"), http.StatusOK)
+	second := requestChange(t, srv, member, true, 1)
+	third := call(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/staging",
+		map[string]any{"value": true, "expected_revision": 1}, member)
+	wantStatus(t, third, http.StatusAccepted)
+
+	ids := func(query string) []string {
+		t.Helper()
+		r := call(t, srv.URL, "GET", "/api/v1/change-requests"+query, nil, admin)
+		wantStatus(t, r, http.StatusOK)
+		var out []string
+		for _, it := range r.Body["items"].([]any) {
+			out = append(out, it.(map[string]any)["id"].(string))
+		}
+		return out
+	}
+	id := func(r response) string { return r.Body["id"].(string) }
+
+	for query, want := range map[string][]string{
+		"":                            {id(third), id(second), id(first)},
+		"?status=pending":             {id(third), id(second)},
+		"?status=cancelled":           {id(first)},
+		"?project=shop&env=prod":      {id(second), id(first)},
+		"?env=staging&status=pending": {id(third)},
+		"?project=blog":               nil,
+	} {
+		if got := ids(query); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("GET /change-requests%s = %v, want %v", query, got, want)
+		}
+	}
+
+	page1 := call(t, srv.URL, "GET", "/api/v1/change-requests?limit=2", nil, admin)
+	next, _ := page1.Body["next_cursor"].(string)
+	if got := ids("?limit=2&cursor=" + next); strings.Join(got, ",") != id(first) {
+		t.Errorf("second page %v, want only the oldest", got)
+	}
+	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/change-requests?status=approved", nil, admin), http.StatusBadRequest)
+	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/change-requests?cursor=bm90LWEtdXVpZA", nil, admin), http.StatusBadRequest)
+}
+
+func TestConcurrentApprovalsOfRequestsForOneValueApplyExactlyOne(t *testing.T) {
+	srv, admin, member, _ := protectedShop(t, servertest.DefaultEnv(t), 1)
+	var crs []response
+	for range 8 {
+		crs = append(crs, requestChange(t, srv, member, true, 1))
+	}
+
+	results := make(chan int, len(crs))
+	for _, cr := range crs {
+		go func() { results <- crAction(t, srv, admin, cr, "approve").Status }()
+	}
+	statuses := map[int]int{}
+	for range crs {
+		statuses[<-results]++
+	}
+	if statuses[http.StatusOK] != 1 || statuses[http.StatusConflict] != len(crs)-1 {
+		t.Fatalf("statuses %v, want one 200 and the rest 409 (stale), never a failure", statuses)
+	}
+}
+
+func TestAnExpiredRequestCannotBeApproved(t *testing.T) {
+	env := servertest.DefaultEnv(t)
+	srv, admin, member, key := protectedShop(t, env, 1)
+	cr := requestChange(t, srv, member, true, 1)
+	// The job that marks requests expired comes with #26; time passing is
+	// played by moving expires_at into the past.
+	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
+		`UPDATE change_requests SET expires_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+
+	wantProblem(t, crAction(t, srv, admin, cr, "approve"), http.StatusConflict)
+	if v := servedFlags(t, srv, key)["new-checkout"].Value; v != false {
+		t.Errorf("served %v, want false: an expired request must not apply", v)
+	}
+}
