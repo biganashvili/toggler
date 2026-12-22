@@ -1,0 +1,12 @@
+# Server tests run the real program against a real Postgres
+
+Server behaviour is tested at one seam: the compiled server program, run as a black box. Tests set environment variables and observe HTTP responses, JSON logs and the exit code. Each test gets its own fresh database on a real Postgres, set with `TOGGLER_TEST_DATABASE_URL`. Postgres is queried directly only when the acceptance criterion is about stored data, such as hashes, migration history or the single default tenant. There are no mocks of the database or of internal packages.
+
+A flag service's risky behaviour lives where the pieces meet: transactions, advisory locks, snapshot reloads, startup order and concurrent server copies. Mocks would hide exactly those. Tests at this seam also survive any internal refactor.
+
+## Consequences
+
+- **Local setup:** running the tests needs a Postgres where the test user can create databases. CI provides one as a service.
+- **Speed:** each test starts a process, about 0.1–0.5s. The suite stays fast because the server starts quickly.
+- **Races:** races inside a single process, such as concurrent snapshot reloads, can't be triggered reliably from outside. They are handled by design and covered by review, not by tests.
+- **Proving tests can fail:** a test that can't fail is worthless. Its value is checked by breaking the behaviour it covers on purpose, for example removing the migration lock.

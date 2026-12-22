@@ -2,6 +2,7 @@
 
 Outcome of a design grilling session (2026-12-21). Each decision lists the choice and the reasoning behind it.
 Companion documents: [SPEC.md](SPEC.md) (technical spec), [TASKS.md](TASKS.md) (v1 build plan).
+Decisions that are hard to reverse or easy to misread are also recorded as ADRs in [docs/adr/](docs/adr/), with their reasons and consequences.
 
 ---
 
