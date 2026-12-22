@@ -95,7 +95,7 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 		return bumpAndNotify(ctx, tx, []uuid.UUID{envID})
 	})
 	if err != nil {
-		return Value{}, wrap("setting flag value", err)
+		return Value{}, apperr.Wrap("setting flag value", err)
 	}
 	s.changed(ctx, []uuid.UUID{envID})
 	return v, nil

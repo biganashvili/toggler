@@ -19,6 +19,7 @@ type Config struct {
 	PublicURL              *url.URL
 	AutoMigrate            bool
 	SessionTTL             time.Duration
+	PasswordLinkTTL        time.Duration
 	EmergencyWebhookURL    string
 	EmergencyWebhookSecret string
 	ReconcileInterval      time.Duration
@@ -38,6 +39,7 @@ func Load(getenv func(string) string) (Config, error) {
 		PublicURL:              r.publicURL("PUBLIC_URL"),
 		AutoMigrate:            r.boolean("AUTO_MIGRATE", true),
 		SessionTTL:             r.duration("SESSION_TTL", 168*time.Hour),
+		PasswordLinkTTL:        r.duration("PASSWORD_LINK_TTL", 72*time.Hour),
 		EmergencyWebhookURL:    r.optional("EMERGENCY_WEBHOOK_URL", ""),
 		EmergencyWebhookSecret: r.optional("EMERGENCY_WEBHOOK_SECRET", ""),
 		ReconcileInterval:      r.duration("RECONCILE_INTERVAL", 30*time.Second),

@@ -167,7 +167,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 		}
 	}
 	svc := api.Services{
-		Auth:    auth.NewService(pool, tenant, cfg.SessionTTL),
+		Auth:    auth.NewService(pool, tenant, cfg.SessionTTL, cfg.PasswordLinkTTL, cfg.PublicURL),
 		Flags:   flags.NewService(pool, tenant, envChanged),
 		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
 	}

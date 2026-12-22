@@ -85,7 +85,7 @@ func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey
 		return notify.KeysChangedNow(ctx, tx)
 	})
 	if err != nil {
-		return IssuedKey{}, wrap("creating SDK key", err)
+		return IssuedKey{}, apperr.Wrap("creating SDK key", err)
 	}
 	s.changed(ctx)
 	return c, nil
@@ -120,7 +120,7 @@ func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey
 		return notify.KeysChangedNow(ctx, tx)
 	})
 	if err != nil {
-		return wrap("revoking SDK key", err)
+		return apperr.Wrap("revoking SDK key", err)
 	}
 	s.changed(ctx)
 	return nil
@@ -138,13 +138,4 @@ func (s *Service) environment(ctx context.Context, tx pgx.Tx, projectKey, envKey
 		return uuid.Nil, uuid.Nil, apperr.NotFound(fmt.Sprintf("environment %q in project %q", envKey, projectKey))
 	}
 	return projectID, envID, err
-}
-
-// wrap adds context to unexpected errors, leaving apperr kinds as they are
-// so the API can map them.
-func wrap(doing string, err error) error {
-	if apperr.IsKnown(err) {
-		return err
-	}
-	return fmt.Errorf("%s: %w", doing, err)
 }

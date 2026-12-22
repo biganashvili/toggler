@@ -9,6 +9,7 @@ import (
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/biganashvili/toggler/internal/paging"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -20,10 +21,10 @@ type ProjectDetail struct {
 }
 
 // ListProjects returns one page of the tenant's projects in use, by key.
-func (s *Service) ListProjects(ctx context.Context, q ListQuery) (Page[Project], error) {
-	after, err := q.after()
+func (s *Service) ListProjects(ctx context.Context, q paging.Query) (paging.Page[Project], error) {
+	after, err := q.After()
 	if err != nil {
-		return Page[Project]{}, err
+		return paging.Page[Project]{}, err
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, key, name, created_at FROM projects
@@ -31,13 +32,13 @@ func (s *Service) ListProjects(ctx context.Context, q ListQuery) (Page[Project],
 		  ORDER BY key LIMIT $3`,
 		s.tenant.ID, after, q.Limit+1)
 	if err != nil {
-		return Page[Project]{}, wrap("listing projects", err)
+		return paging.Page[Project]{}, apperr.Wrap("listing projects", err)
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Project])
 	if err != nil {
-		return Page[Project]{}, wrap("listing projects", err)
+		return paging.Page[Project]{}, apperr.Wrap("listing projects", err)
 	}
-	return pageOf(items, q.Limit, func(p Project) string { return p.Key }), nil
+	return paging.Of(items, q, func(p Project) string { return p.Key }), nil
 }
 
 // GetProject returns a project in use with its environments.
@@ -52,19 +53,19 @@ func (s *Service) GetProject(ctx context.Context, key string) (ProjectDetail, er
 		return err
 	})
 	if err != nil {
-		return ProjectDetail{}, wrap("reading project", err)
+		return ProjectDetail{}, apperr.Wrap("reading project", err)
 	}
 	return d, nil
 }
 
 // ListEnvironments returns all of a project's environments, in order. A
 // project has few, so the list is always one page.
-func (s *Service) ListEnvironments(ctx context.Context, projectKey string) (Page[Environment], error) {
+func (s *Service) ListEnvironments(ctx context.Context, projectKey string) (paging.Page[Environment], error) {
 	d, err := s.GetProject(ctx, projectKey)
 	if err != nil {
-		return Page[Environment]{}, err
+		return paging.Page[Environment]{}, err
 	}
-	return Page[Environment]{Items: d.Environments}, nil
+	return paging.Page[Environment]{Items: d.Environments}, nil
 }
 
 // ProjectEdit renames a project; a nil Name leaves it as it is.
@@ -98,7 +99,7 @@ func (s *Service) EditProject(ctx context.Context, by audit.Actor, key string, e
 		})
 	})
 	if err != nil {
-		return Project{}, wrap("editing project", err)
+		return Project{}, apperr.Wrap("editing project", err)
 	}
 	return p, nil
 }
@@ -199,7 +200,7 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 		})
 	})
 	if err != nil {
-		return Environment{}, wrap("editing environment", err)
+		return Environment{}, apperr.Wrap("editing environment", err)
 	}
 	return edited, nil
 }
@@ -244,7 +245,7 @@ func (s *Service) ArchiveProject(ctx context.Context, by audit.Actor, key string
 		return bumpAndNotify(ctx, tx, envIDs)
 	})
 	if err != nil {
-		return wrap("archiving project", err)
+		return apperr.Wrap("archiving project", err)
 	}
 	s.changed(ctx, envIDs)
 	return nil

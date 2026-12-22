@@ -53,6 +53,15 @@ func BadRequest(format string, args ...any) error {
 	return &BadRequestError{Msg: fmt.Sprintf(format, args...)}
 }
 
+// Wrap adds context to an unexpected error, leaving nil and this package's
+// kinds as they are so the API can map them.
+func Wrap(doing string, err error) error {
+	if err == nil || IsKnown(err) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", doing, err)
+}
+
 // IsKnown reports whether err is one of this package's kinds.
 func IsKnown(err error) bool {
 	var invalid *InvalidError

@@ -33,11 +33,12 @@ Every top-level table has a `tenant_id`; v1 creates one default tenant on first 
 ```sql
 tenants(id, name, created_at)
 
-users(id, tenant_id, email UNIQUE per tenant, password_hash,          -- argon2id (S5)
+users(id, tenant_id, email UNIQUE per tenant, password_hash NULL,     -- argon2id (S5); NULL until set through a password link
       role TEXT CHECK (role IN ('admin','member')),
       created_at, disabled_at NULL)
 
 sessions(id_hash PK, user_id, created_at, expires_at, last_seen_at)
+password_links(token_hash PK, user_id UNIQUE, created_at, expires_at)  -- one live one-time link per user
 
 api_tokens(id, tenant_id, user_id,             -- acts as this user (A6)
            name, prefix,                        -- e.g. "fft_ab12" shown in the UI
@@ -169,8 +170,8 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /auth/login`, `POST /auth/logout`, `GET /me`, `POST /setup` (first admin, only when there are no users) |
-| Users (admin) | `GET/POST /users`, `PATCH /users/{id}` (role, disable), `POST /users/{id}/reset-password` |
+| Auth | `POST /auth/login`, `POST /auth/logout`, `GET /me`, `POST /setup` (first admin, only when there are no users), `POST /auth/set-password` `{token, password}` (with a password link; no session) |
+| Users (admin) | `GET/POST /users` (`{email, role}`; returns a password link), `PATCH /users/{id}` (role, disable/enable; the last enabled admin can't be demoted or disabled), `POST /users/{id}/reset-password` (returns a new password link; the old password, any earlier link and the user's sessions stop at once) |
 | API tokens | `GET/POST /tokens`, `DELETE /tokens/{id}` |
 | Projects | `GET/POST /projects`, `GET/PATCH /projects/{p}`, `POST /projects/{p}/archive` |
 | Environments | `GET/POST /projects/{p}/environments`, `PATCH /projects/{p}/environments/{e}` (name, order, `protected`, `required_approvals` — admin only; turning `protected` off fires the emergency webhook, A8) |
@@ -183,6 +184,8 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 | Audit | `GET /audit?project=&env=&actor=&action=&from=&to=` |
 | License | `GET /license`, `PUT /license` (admin) |
 | Paid (`/ee`) | `/sso/*`, `/scim/v2/*`, `/roles/*`, `/audit/export/*`, all returning `402` without a valid license |
+
+**Password links:** the server sends no email (Postgres is the only dependency), so an admin hands a new or reset user a one-time link, `PUBLIC_URL/set-password#token=…`, with which they set their own password. The token sits in the fragment so it stays out of server and proxy logs; only its hash is stored. A link works once, until `PASSWORD_LINK_TTL`, and is replaced by any newer link for the same user; a disabled user's link is refused.
 
 **Permissions (free edition):** Admin can do everything. Member can manage flags and values, create and review change requests, and manage their own API tokens. Member **cannot** manage users, environment protection settings, SDK keys or the license.
 
@@ -273,6 +276,7 @@ A fake server (in the main repository, shipped as a Docker image) controlled thr
 | `PUBLIC_URL` | required | used for cookies and links |
 | `AUTO_MIGRATE` | `true` | |
 | `SESSION_TTL` | `168h` | |
+| `PASSWORD_LINK_TTL` | `72h` | How long a password link for a new or reset user works |
 | `EMERGENCY_WEBHOOK_URL`, `EMERGENCY_WEBHOOK_SECRET` | unset | |
 | `RECONCILE_INTERVAL` | `30s` | version-check interval |
 | `SSE_HEARTBEAT_INTERVAL` | `25s` | `: ping` interval on streams; lower it for proxies that drop idle connections sooner |

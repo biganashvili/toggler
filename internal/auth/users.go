@@ -1,0 +1,316 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+
+	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/biganashvili/toggler/internal/paging"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// PasswordLink is a one-time link with which a user sets their password. An
+// admin hands it over; only the token's hash is stored.
+type PasswordLink struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// NewUser is a created user with the link to set their first password.
+type NewUser struct {
+	User
+	PasswordLink PasswordLink `json:"password_link"`
+}
+
+// UserEdit changes a user's role, enables or disables them, or both; nil
+// leaves a field as it is.
+type UserEdit struct {
+	Role     *string
+	Disabled *bool
+}
+
+// userEditLockKey makes changes to users' roles and status take turns.
+const userEditLockKey int64 = 0x746f67676c6503
+
+// ErrBadLink means a password link is unknown, used, replaced or expired.
+// Callers must not reveal which.
+var ErrBadLink = apperr.BadRequest("this password link is not valid; ask an admin for a new one")
+
+const userColumns = `id, email, role, created_at, disabled_at`
+
+func (s *Service) scanUser(row pgx.CollectableRow) (User, error) {
+	u := User{Tenant: s.tenant}
+	err := row.Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &u.DisabledAt)
+	return u, err
+}
+
+// ListUsers returns one page of the tenant's users, by email.
+func (s *Service) ListUsers(ctx context.Context, q paging.Query) (paging.Page[User], error) {
+	after, err := q.After()
+	if err != nil {
+		return paging.Page[User]{}, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+userColumns+` FROM users WHERE tenant_id = $1 AND email > $2 ORDER BY email LIMIT $3`,
+		s.tenant.ID, after, q.Limit+1)
+	if err != nil {
+		return paging.Page[User]{}, apperr.Wrap("listing users", err)
+	}
+	users, err := pgx.CollectRows(rows, s.scanUser)
+	if err != nil {
+		return paging.Page[User]{}, apperr.Wrap("listing users", err)
+	}
+	return paging.Of(users, q, func(u User) string { return u.Email }), nil
+}
+
+// CreateUser adds a user with no password and returns the link with which
+// they set one.
+func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email, role string) (NewUser, error) {
+	email, err := validEmail(email)
+	if err != nil {
+		return NewUser{}, err
+	}
+	if err := validRole(role); err != nil {
+		return NewUser{}, err
+	}
+	nu := NewUser{User: User{ID: uuid.Must(uuid.NewV7()), Email: email, Role: role, Tenant: s.tenant}}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			`INSERT INTO users (id, tenant_id, email, role) VALUES ($1, $2, $3, $4) RETURNING created_at`,
+			nu.ID, s.tenant.ID, nu.Email, nu.Role).Scan(&nu.CreatedAt)
+		if isUniqueViolation(err) {
+			return apperr.Conflict("a user with email %q already exists", email)
+		}
+		if err != nil {
+			return err
+		}
+		if nu.PasswordLink, err = s.newLink(ctx, tx, nu.ID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "user.created", TargetType: "user", TargetID: nu.ID,
+			After: map[string]any{"email": nu.Email, "role": nu.Role},
+		})
+	})
+	if err != nil {
+		return NewUser{}, apperr.Wrap("creating user", err)
+	}
+	return nu, nil
+}
+
+// EditUser changes a user's role or disables or enables them. Disabling ends
+// their sessions. The last enabled admin can't be demoted or disabled.
+func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e UserEdit) (User, error) {
+	if e.Role != nil {
+		if err := validRole(*e.Role); err != nil {
+			return User{}, err
+		}
+	}
+	var u User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// User edits take turns, so two admins demoting each other at once
+		// can't both pass the last-admin check, nor deadlock locking each
+		// other's rows.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", userEditLockKey); err != nil {
+			return err
+		}
+		before, err := s.lockUser(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		u = before
+		if e.Role != nil {
+			u.Role = *e.Role
+		}
+		if e.Disabled != nil && *e.Disabled != before.disabled() {
+			u.DisabledAt = nil
+			if *e.Disabled {
+				now := time.Now().UTC().Truncate(time.Microsecond)
+				u.DisabledAt = &now
+			}
+		}
+		if u.Role == before.Role && u.disabled() == before.disabled() {
+			return nil
+		}
+		if before.isActiveAdmin() && !u.isActiveAdmin() {
+			if err := s.ensureAnotherActiveAdmin(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET role = $2, disabled_at = $3 WHERE id = $1`,
+			u.ID, u.Role, u.DisabledAt); err != nil {
+			return err
+		}
+		if u.disabled() {
+			// Sessions and any password link end for good: enabling the
+			// user again doesn't bring them back.
+			if err := endSessions(ctx, tx, u.ID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM password_links WHERE user_id = $1`, u.ID); err != nil {
+				return err
+			}
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "user.updated", TargetType: "user", TargetID: u.ID,
+			Before: map[string]any{"role": before.Role, "disabled": before.DisabledAt != nil},
+			After:  map[string]any{"role": u.Role, "disabled": u.DisabledAt != nil},
+		})
+	})
+	if err != nil {
+		return User{}, apperr.Wrap("editing user", err)
+	}
+	return u, nil
+}
+
+// ResetPassword removes a user's password, ends their sessions and returns
+// a new link to set one. Any earlier link stops working.
+func (s *Service) ResetPassword(ctx context.Context, by audit.Actor, id uuid.UUID) (PasswordLink, error) {
+	var link PasswordLink
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		u, err := s.lockUser(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = NULL WHERE id = $1`, u.ID); err != nil {
+			return err
+		}
+		if err := endSessions(ctx, tx, u.ID); err != nil {
+			return err
+		}
+		if link, err = s.newLink(ctx, tx, u.ID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "user.password_reset", TargetType: "user", TargetID: u.ID,
+		})
+	})
+	if err != nil {
+		return PasswordLink{}, apperr.Wrap("resetting password", err)
+	}
+	return link, nil
+}
+
+// SetPassword sets a user's password with the token from their link, which
+// then stops working. Any sessions they had end.
+func (s *Service) SetPassword(ctx context.Context, token, password string) error {
+	if err := validatePassword(password); err != nil {
+		return err
+	}
+	hash, err := hashPassword(ctx, password)
+	if err != nil {
+		return err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Locking the user waits for a disable or reset in progress, which
+		// then has removed the link.
+		var u User
+		err := tx.QueryRow(ctx,
+			`SELECT u.id, u.email FROM password_links l JOIN users u ON u.id = l.user_id
+			  WHERE l.token_hash = $1 AND u.tenant_id = $2
+			    AND l.expires_at > now() AND u.disabled_at IS NULL
+			    FOR UPDATE OF u`,
+			tokenHash(token), s.tenant.ID).Scan(&u.ID, &u.Email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBadLink
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM password_links WHERE user_id = $1`, u.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, u.ID, hash); err != nil {
+			return err
+		}
+		if err := endSessions(ctx, tx, u.ID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, audit.Actor{
+			Type: audit.ActorUser, ID: u.ID, UserID: u.ID, Display: u.Email,
+		}, audit.Event{Action: "user.password_set", TargetType: "user", TargetID: u.ID})
+	})
+	return apperr.Wrap("setting password", err)
+}
+
+// newLink replaces the user's password link with a new one.
+func (s *Service) newLink(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (PasswordLink, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return PasswordLink{}, err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	link := PasswordLink{ExpiresAt: time.Now().Add(s.linkTTL).UTC().Truncate(time.Microsecond)}
+	_, err := tx.Exec(ctx,
+		`INSERT INTO password_links (token_hash, user_id, expires_at) VALUES ($1, $2, $3)
+		 ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash,
+		     created_at = now(), expires_at = EXCLUDED.expires_at`,
+		tokenHash(token), userID, link.ExpiresAt)
+	if err != nil {
+		return PasswordLink{}, err
+	}
+	// The token goes in the fragment, which browsers don't send, so it stays
+	// out of server and proxy logs.
+	u := s.publicURL.JoinPath("set-password")
+	u.Fragment = "token=" + url.QueryEscape(token)
+	link.URL = u.String()
+	return link, nil
+}
+
+// lockUser reads and locks a user of this tenant.
+func (s *Service) lockUser(ctx context.Context, tx pgx.Tx, id uuid.UUID) (User, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT `+userColumns+` FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, s.tenant.ID, id)
+	if err != nil {
+		return User{}, err
+	}
+	u, err := pgx.CollectExactlyOneRow(rows, s.scanUser)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, apperr.NotFound("user")
+	}
+	return u, err
+}
+
+// ensureAnotherActiveAdmin refuses a change that would leave no enabled
+// admin besides the user being changed. Callers hold userEditLockKey.
+func (s *Service) ensureAnotherActiveAdmin(ctx context.Context, tx pgx.Tx, changing uuid.UUID) error {
+	rows, err := tx.Query(ctx,
+		`SELECT id FROM users WHERE tenant_id = $1 AND role = $2 AND disabled_at IS NULL`,
+		s.tenant.ID, RoleAdmin)
+	if err != nil {
+		return err
+	}
+	admins, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	for _, id := range admins {
+		if id != changing {
+			return nil
+		}
+	}
+	return apperr.Conflict("this is the last enabled admin; make another user an admin first")
+}
+
+func (u User) disabled() bool      { return u.DisabledAt != nil }
+func (u User) isActiveAdmin() bool { return u.Role == RoleAdmin && !u.disabled() }
+
+// endSessions signs a user out everywhere.
+func endSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	return err
+}
+
+func validRole(role string) error {
+	if role != RoleAdmin && role != RoleMember {
+		return apperr.Invalid("role", fmt.Sprintf("must be %q or %q", RoleAdmin, RoleMember))
+	}
+	return nil
+}
