@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
 
 	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/flags"
 	"github.com/biganashvili/toggler/internal/paging"
 	"github.com/google/uuid"
@@ -84,21 +86,31 @@ func (h *Handler) deleteFlag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) archiveFlag(w http.ResponseWriter, r *http.Request) {
-	f, err := h.flags.Archive(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"))
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, f)
+	h.changeFlag(w, r, h.flags.Archive)
 }
 
 func (h *Handler) restoreFlag(w http.ResponseWriter, r *http.Request) {
-	f, err := h.flags.Restore(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"))
+	h.changeFlag(w, r, h.flags.Restore)
+}
+
+// changeFlag archives or restores, with an optional {comment} body for the
+// change request a protected project makes of it.
+func (h *Handler) changeFlag(w http.ResponseWriter, r *http.Request,
+	change func(context.Context, audit.Actor, string, string, string) (flags.FlagChange, error)) {
+	comment, ok := h.optionalComment(w, r)
+	if !ok {
+		return
+	}
+	c, err := change(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"), comment)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, f)
+	if c.Requested != nil {
+		writeJSON(w, http.StatusAccepted, c.Requested)
+		return
+	}
+	writeJSON(w, http.StatusOK, c.Applied)
 }
 
 func (h *Handler) createSDKKey(w http.ResponseWriter, r *http.Request) {

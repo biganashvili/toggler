@@ -650,10 +650,17 @@ paths:
       description: >
         The flag keeps its values, so restoring it brings it back as it was.
         SDKs get FLAG_NOT_FOUND for it. In a project with a protected
-        environment this will need a change request; until those exist it is
-        refused with 409.
+        environment it becomes a change request instead (202), needing the
+        most approvals any protected environment needs; the comment goes on
+        that request.
       security:
         - session: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewComment"
       responses:
         "200":
           description: The archived flag.
@@ -661,10 +668,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Flag"
+        "202":
+          description: >
+            The project has a protected environment; the pending change
+            request, of kind archive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
-          description: The flag is already archived, or the project has a protected environment.
+          description: The flag is already archived.
           content:
             application/problem+json:
               schema:
@@ -680,10 +695,16 @@ paths:
       operationId: restoreFlag
       summary: Serve an archived flag again, with the values it had.
       description: >
-        In a project with a protected environment this will need a change
-        request; until those exist it is refused with 409.
+        In a project with a protected environment it becomes a change
+        request instead (202), as archiving does.
       security:
         - session: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewComment"
       responses:
         "200":
           description: The restored flag.
@@ -691,10 +712,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Flag"
+        "202":
+          description: >
+            The project has a protected environment; the pending change
+            request, of kind archive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
-          description: The flag is not archived, or the project has a protected environment.
+          description: The flag is not archived.
           content:
             application/problem+json:
               schema:
@@ -1528,9 +1557,13 @@ components:
           format: int64
           description: The value's revision when requested; the change applies only if it still is.
         base_value:
-          description: The value when requested. With proposed_value, the diff.
+          description: >
+            The value when requested; for an archive request,
+            {"archived": bool}. With proposed_value, the diff.
         proposed_value:
-          description: The value the request sets.
+          description: >
+            The value the request sets; for an archive request,
+            {"archived": true} to archive or {"archived": false} to restore.
         required_approvals:
           type: integer
           description: Approvals needed, as the environment now requires.

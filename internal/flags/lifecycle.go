@@ -23,23 +23,30 @@ var (
 	restoring = archiveChange{archive: false, doing: "restoring flag", action: "flag.restored", already: "flag %q is not archived"}
 )
 
+// FlagChange is what archiving or restoring did: applied it at once, or, in
+// a project with a protected environment, requested it (PLAN A7). Exactly
+// one is set.
+type FlagChange struct {
+	Applied   *Flag
+	Requested *ChangeRequest
+}
+
 // Archive stops serving a flag in every environment, keeping its values so
 // Restore can bring it back as it was (PLAN F5).
-func (s *Service) Archive(ctx context.Context, by audit.Actor, projectKey, flagKey string) (Flag, error) {
-	return s.setArchived(ctx, by, projectKey, flagKey, archiving)
+func (s *Service) Archive(ctx context.Context, by audit.Actor, projectKey, flagKey, comment string) (FlagChange, error) {
+	return s.setArchived(ctx, by, projectKey, flagKey, comment, archiving)
 }
 
 // Restore serves an archived flag again, with the values it had.
-func (s *Service) Restore(ctx context.Context, by audit.Actor, projectKey, flagKey string) (Flag, error) {
-	return s.setArchived(ctx, by, projectKey, flagKey, restoring)
+func (s *Service) Restore(ctx context.Context, by audit.Actor, projectKey, flagKey, comment string) (FlagChange, error) {
+	return s.setArchived(ctx, by, projectKey, flagKey, comment, restoring)
 }
 
-// setArchived archives or restores a flag. The change, its audit event, and
-// the version bump and notification of every environment happen in one
-// transaction (SPEC §2 Rules).
-func (s *Service) setArchived(ctx context.Context, by audit.Actor, projectKey, flagKey string, c archiveChange) (Flag, error) {
+// setArchived archives or restores a flag, or, when the project has a
+// protected environment, requests it.
+func (s *Service) setArchived(ctx context.Context, by audit.Actor, projectKey, flagKey, comment string, c archiveChange) (FlagChange, error) {
 	var (
-		f      Flag
+		change FlagChange
 		envIDs []uuid.UUID
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -50,51 +57,62 @@ func (s *Service) setArchived(ctx context.Context, by audit.Actor, projectKey, f
 		if ref.archived == c.archive {
 			return apperr.Conflict(c.already, flagKey)
 		}
-		// Archiving and restoring change what protected environments
-		// serve, so there they will go through change requests (#24).
-		// Until those exist, refuse rather than skip approval.
-		var protected string
-		err = tx.QueryRow(ctx,
-			`SELECT key FROM environments WHERE project_id = $1 AND protected ORDER BY sort_order LIMIT 1`,
-			ref.projectID).Scan(&protected)
-		if err == nil {
-			return apperr.Conflict("environment %q is protected; archiving and restoring in this project need a change request", protected)
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		var protected bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM environments WHERE project_id = $1 AND protected)`,
+			ref.projectID).Scan(&protected); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE flags SET archived_at = CASE WHEN $2 THEN now() END WHERE id = $1`, ref.flagID, c.archive); err != nil {
+		if protected {
+			cr, err := s.requestArchive(ctx, tx, by, ref, c.archive, comment)
+			change.Requested = &cr
 			return err
 		}
-		if f, err = readFlag(ctx, tx, ref.flagID); err != nil {
-			return err
-		}
-		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
-			Action: c.action, TargetType: "flag", TargetID: ref.flagID, ProjectID: &ref.projectID,
-			Before: map[string]any{"archived": ref.archived}, After: map[string]any{"archived": c.archive},
-		}); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `SELECT id FROM environments WHERE project_id = $1`, ref.projectID)
-		if err != nil {
-			return err
-		}
-		if envIDs, err = pgx.CollectRows(rows, pgx.RowTo[uuid.UUID]); err != nil {
-			return err
-		}
-		// A value request made before archiving or restoring is out of
-		// date either way (PLAN A4); it must not apply after a restore.
-		if err := s.markStale(ctx, tx, by, `cr.flag_id = $3`, ref.flagID); err != nil {
-			return err
-		}
-		return bumpAndNotify(ctx, tx, envIDs)
+		f, ids, err := s.applyArchived(ctx, tx, by, ref, c, uuid.Nil)
+		change.Applied, envIDs = &f, ids
+		return err
 	})
 	if err != nil {
-		return Flag{}, apperr.Wrap(c.doing, err)
+		return FlagChange{}, apperr.Wrap(c.doing, err)
 	}
 	s.changed(ctx, envIDs)
-	return f, nil
+	return change, nil
+}
+
+// applyArchived archives or restores a locked flag. With its audit event,
+// the stale marking of other requests, and the version bump and
+// notification of every environment, it runs in the caller's transaction
+// (SPEC §2 Rules). applying is the request being applied, or uuid.Nil for a
+// direct change. It returns the flag and the environments to refresh.
+func (s *Service) applyArchived(ctx context.Context, tx pgx.Tx, by audit.Actor, ref flagRef, c archiveChange, applying uuid.UUID) (Flag, []uuid.UUID, error) {
+	if _, err := tx.Exec(ctx,
+		`UPDATE flags SET archived_at = CASE WHEN $2 THEN now() END WHERE id = $1`, ref.flagID, c.archive); err != nil {
+		return Flag{}, nil, err
+	}
+	f, err := readFlag(ctx, tx, ref.flagID)
+	if err != nil {
+		return Flag{}, nil, err
+	}
+	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		Action: c.action, TargetType: "flag", TargetID: ref.flagID, ProjectID: &ref.projectID,
+		Before: map[string]any{"archived": ref.archived}, After: map[string]any{"archived": c.archive},
+	}); err != nil {
+		return Flag{}, nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT id FROM environments WHERE project_id = $1`, ref.projectID)
+	if err != nil {
+		return Flag{}, nil, err
+	}
+	envIDs, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return Flag{}, nil, err
+	}
+	// Any other request for the flag, value or archive, was made before
+	// this change and is out of date (PLAN A4); none may apply after it.
+	if err := s.markStale(ctx, tx, by, `cr.flag_id = $3 AND cr.id <> $4`, ref.flagID, applying); err != nil {
+		return Flag{}, nil, err
+	}
+	return f, envIDs, bumpAndNotify(ctx, tx, envIDs)
 }
 
 // flagRef identifies a flag found by key.
