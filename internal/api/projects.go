@@ -82,12 +82,14 @@ func (h *Handler) editEnvironment(w http.ResponseWriter, r *http.Request) {
 		Position          *int    `json:"position"`
 		Protected         *bool   `json:"protected"`
 		RequiredApprovals *int    `json:"required_approvals"`
+		Reason            string  `json:"reason"`
 	}
 	if !h.decode(w, r, &in) {
 		return
 	}
 	edit := flags.EnvironmentEdit{
 		Name: in.Name, Position: in.Position, Protected: in.Protected, RequiredApprovals: in.RequiredApprovals,
+		Reason: in.Reason,
 	}
 	// Members may rename and reorder; protection settings are admin only
 	// (SPEC §5 Permissions).

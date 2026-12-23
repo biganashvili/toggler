@@ -22,6 +22,7 @@ import (
 	"github.com/biganashvili/toggler/internal/sdkkeys"
 	"github.com/biganashvili/toggler/internal/snapshot"
 	"github.com/biganashvili/toggler/internal/tenants"
+	"github.com/biganashvili/toggler/internal/webhook"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -74,7 +75,8 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 	go func() { serveErr <- srv.Serve(ln) }()
 	logger.Info("listening", "addr", ln.Addr().String())
 
-	go startupWithRetry(ctx, cfg, pool, logger, routes, stopStreams)
+	webhooks := webhook.New(cfg.EmergencyWebhookURL, cfg.EmergencyWebhookSecret, logger)
+	go startupWithRetry(ctx, cfg, pool, logger, routes, stopStreams, webhooks)
 
 	code := exitOK
 	select {
@@ -90,6 +92,9 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 		logger.Error("shutdown failed", "err", err)
 		code = exitFailure
 	}
+	// An emergency already happened; give its webhook the rest of the
+	// shutdown time to get out.
+	webhooks.Wait(shutdownCtx)
 	logger.Info("stopped")
 	return code
 }
@@ -104,10 +109,10 @@ const (
 // that is down or not yet migrated at boot doesn't stop the process. /api/v1
 // answers 503 until then; "started" is logged when it succeeds.
 func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, rt *routes,
-	stopStreams <-chan struct{}) {
+	stopStreams <-chan struct{}, webhooks *webhook.Sender) {
 	delay := startupRetryFirst
 	for {
-		h, err := startup(ctx, cfg, pool, logger, stopStreams)
+		h, err := startup(ctx, cfg, pool, logger, stopStreams, webhooks)
 		if err == nil {
 			go h.changes.Run(ctx)
 			rt.handlers.Store(h)
@@ -137,7 +142,7 @@ type handlers struct {
 // startup does the work that must finish before the server is fully started,
 // and returns the handlers that depend on it.
 func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger,
-	stopStreams <-chan struct{}) (*handlers, error) {
+	stopStreams <-chan struct{}, webhooks *webhook.Sender) (*handlers, error) {
 	if cfg.AutoMigrate {
 		if err := migrate.Run(ctx, pool, logger); err != nil {
 			return nil, err
@@ -168,7 +173,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	}
 	svc := api.Services{
 		Auth:    auth.NewService(pool, tenant, cfg.SessionTTL, cfg.PasswordLinkTTL, cfg.PublicURL),
-		Flags:   flags.NewService(pool, tenant, envChanged),
+		Flags:   flags.NewService(pool, tenant, envChanged, func(e flags.Emergency) { webhooks.Send(e) }),
 		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
 	}
 	return &handlers{

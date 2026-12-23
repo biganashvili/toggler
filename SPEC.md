@@ -174,7 +174,7 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 | Users (admin) | `GET/POST /users` (`{email, role}`; returns a password link), `PATCH /users/{id}` (role, disable/enable; the last enabled admin can't be demoted or disabled), `POST /users/{id}/reset-password` (returns a new password link; the old password, any earlier link and the user's sessions stop at once) |
 | API tokens | `GET/POST /tokens`, `DELETE /tokens/{id}` |
 | Projects | `GET/POST /projects`, `GET/PATCH /projects/{p}`, `POST /projects/{p}/archive` |
-| Environments | `GET/POST /projects/{p}/environments`, `PATCH /projects/{p}/environments/{e}` (name, order, `protected`, `required_approvals` — admin only; turning `protected` off fires the emergency webhook, A8) |
+| Environments | `GET/POST /projects/{p}/environments`, `PATCH /projects/{p}/environments/{e}` (name, order, `protected`, `required_approvals` — admin only; turning `protected` off needs a `reason` and fires the emergency webhook, A8) |
 | SDK keys (admin) | `GET/POST /projects/{p}/environments/{e}/sdk-keys`, `POST .../sdk-keys/{id}/rotate` (new key; old key gets `expires_at = now + 24h` by default, configurable), `DELETE .../sdk-keys/{id}` |
 | Flags | `GET/POST /projects/{p}/flags` (filters: `archived`, `stale`), `GET/PATCH /projects/{p}/flags/{f}` (name, description), `POST .../archive`, `POST .../restore` (each returns `202` with a change request when the project has a protected environment), `DELETE .../flags/{f}` (only when already archived; permanent) |
 | Flag values | `PUT /projects/{p}/flags/{f}/values/{e}` `{value, expected_revision}` → `200` applied (unprotected environment) **or** `202` with a created change request (protected environment). `409` if `expected_revision` doesn't match. |
@@ -213,13 +213,13 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 - **Out-of-date check (A4):** when a change is applied to `(flag, env)`, every *other* pending request for it is marked `stale` in the same transaction. The final approval re-checks `base_revision = current revision` (for `archive`: that the flag's archived state hasn't changed). If the check fails, the request becomes `stale` and the approve call returns `409`.
 - **Self-approval:** `approve` by `requested_by_user_id` → `403`. An API token counts as its owning user (A6).
 - **One reject** moves the request to `rejected`. **[spec decision]**
-- **Turning protection off (A8):** an audit event with `emergency=true` and a webhook with `"event":"environment.protection_disabled"`. Pending requests for that environment stay open and can still be approved, or cancelled. **[spec decision]**
+- **Turning protection off (A8):** needs a `reason` **[spec decision]**; an audit event with `emergency=true` and the reason, and a webhook with `"event":"environment.protection_disabled"` (no `flag`, `before` or `after`). Pending requests for that environment stay open and can still be approved, or cancelled. **[spec decision]**
 - **Emergency override (A5):** writes the value directly, marks every open request for that `(flag, env)` `stale`, writes an audit event with `emergency=true` and `reason`, and POSTs to `EMERGENCY_WEBHOOK_URL` if it is set:
   ```json
   {"event":"flag.emergency_override","project":"shop","environment":"prod","flag":"new-checkout",
    "before":true,"after":false,"actor":"alice@example.com","reason":"incident #123","at":"..."}
   ```
-  Webhook delivery: 3 tries with backoff and a 5-second timeout. Failures are logged and counted in metrics and **never** block the override. The webhook is signed with `X-Signature: sha256=HMAC(EMERGENCY_WEBHOOK_SECRET, body)`.
+  Webhook delivery: 3 tries, 1 s then 2 s apart **[spec decision]**, each with a 5-second timeout, in the background after commit. Failures are logged and counted in metrics and **never** block the override. The webhook is signed with `X-Signature: sha256=HMAC(EMERGENCY_WEBHOOK_SECRET, body)`.
 - A background job expires requests past `expires_at`.
 
 ## 7. Provider behavior contract (Go, Node, Java)

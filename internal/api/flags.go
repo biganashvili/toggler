@@ -8,6 +8,7 @@ import (
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/flags"
 	"github.com/biganashvili/toggler/internal/paging"
 	"github.com/google/uuid"
@@ -137,16 +138,26 @@ func (h *Handler) revokeSDKKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setValue(w http.ResponseWriter, r *http.Request) {
+	emergency, err := boolParam(r, "emergency", false)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	var in struct {
 		Value            json.RawMessage `json:"value"`
 		ExpectedRevision *int64          `json:"expected_revision"`
 		Comment          string          `json:"comment"`
+		Reason           string          `json:"reason"`
 	}
 	if !h.decode(w, r, &in) {
 		return
 	}
 	if in.ExpectedRevision == nil {
 		h.fail(w, r, apperr.Invalid("expected_revision", "is required: send the revision you last saw"))
+		return
+	}
+	if emergency {
+		h.overrideValue(w, r, in.Value, *in.ExpectedRevision, in.Reason)
 		return
 	}
 	change, err := h.flags.SetValue(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"), r.PathValue("env"),
@@ -160,6 +171,21 @@ func (h *Handler) setValue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, change.Applied)
+}
+
+// overrideValue is the emergency override: admin only (SPEC §5).
+func (h *Handler) overrideValue(w http.ResponseWriter, r *http.Request, value json.RawMessage, expectedRevision int64, reason string) {
+	if currentUser(r).Role != auth.RoleAdmin {
+		h.fail(w, r, apperr.Forbidden("only admins can override in an emergency"))
+		return
+	}
+	v, err := h.flags.OverrideValue(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"), r.PathValue("env"),
+		value, expectedRevision, reason)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 // boolParam reads an optional true/false query parameter.

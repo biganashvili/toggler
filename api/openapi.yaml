@@ -479,6 +479,9 @@ paths:
         Moving an environment to a position renumbers every environment of
         the project 1..N. The first environment is the default source of
         values for a new one. Only admins may change protection settings.
+        Turning protection off needs a reason; it is audited as an emergency
+        and fires the emergency webhook (environment.protection_disabled).
+        Pending change requests there stay open.
       security:
         - session: []
       requestBody:
@@ -499,8 +502,6 @@ paths:
         "403":
           $ref: "#/components/responses/Problem"
         "404":
-          $ref: "#/components/responses/Problem"
-        "409":
           $ref: "#/components/responses/Problem"
         "422":
           $ref: "#/components/responses/Problem"
@@ -751,8 +752,20 @@ paths:
         is recorded in the audit log. In a protected environment the change
         becomes a pending change request instead (202), which applies once
         approved.
+
+        With emergency=true an admin overrides: the change applies at once
+        (200) even in a protected environment and needs a reason. It marks
+        every pending request for the value stale, is audited as an
+        emergency, and is POSTed to the emergency webhook if one is set.
       security:
         - session: []
+      parameters:
+        - name: emergency
+          in: query
+          description: true for an emergency override (admin only).
+          schema:
+            type: boolean
+            default: false
       requestBody:
         required: true
         content:
@@ -772,6 +785,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ChangeRequest"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "403":
+          description: An emergency override by someone who isn't an admin.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -1362,11 +1383,16 @@ components:
           type: boolean
           description: >
             Admin only. true makes value changes here go through change
-            requests. Turning protection off is not available yet (409).
+            requests. Setting it false needs reason.
         required_approvals:
           type: integer
           minimum: 1
           description: Admin only. Approvals a change request here needs.
+        reason:
+          type: string
+          description: >
+            Why protection is turned off; required for that, ignored
+            otherwise. Goes in the audit log and the emergency webhook.
 
     NewEnvironment:
       type: object
@@ -1499,6 +1525,11 @@ components:
         comment:
           type: string
           description: Why; shown on the change request in a protected environment.
+        reason:
+          type: string
+          description: >
+            Required with emergency=true: why approval is bypassed. Goes in
+            the audit log and the emergency webhook.
 
     Person:
       type: object

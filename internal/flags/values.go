@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/biganashvili/toggler/internal/apperr"
@@ -70,32 +71,16 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 		envID  uuid.UUID
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		row, err := s.lockValue(ctx, tx, `p.key = $2 AND f.key = $3 AND e.key = $4`, projectKey, flagKey, envKey)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apperr.NotFound(fmt.Sprintf("flag %q in environment %q of project %q", flagKey, envKey, projectKey))
-		}
+		row, value, err := s.lockForChange(ctx, tx, projectKey, flagKey, envKey, raw, expectedRevision)
 		if err != nil {
 			return err
-		}
-		if row.archived {
-			return apperr.Conflict("flag %q is archived; restore it before changing its values", flagKey)
-		}
-		// A value of the wrong type is wrong whatever the revision, so it
-		// is reported first.
-		value, err := row.v.Type.normalize(raw)
-		if err != nil {
-			return err
-		}
-		if row.v.Revision != expectedRevision {
-			return apperr.ConflictWith(map[string]any{"current": row.v},
-				"the value changed since revision %d; it is now at revision %d", expectedRevision, row.v.Revision)
 		}
 		if row.protected {
 			cr, err := s.requestValue(ctx, tx, by, row, value, comment)
 			change.Requested = &cr
 			return err
 		}
-		v, err := s.applyValue(ctx, tx, by, row, value, uuid.Nil)
+		v, err := s.applyValue(ctx, tx, by, row, value, uuid.Nil, "")
 		change.Applied, envID = &v, row.envID
 		return err
 	})
@@ -108,11 +93,75 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 	return change, nil
 }
 
+// OverrideValue is the emergency override (PLAN A5): it changes a value at
+// once, even in a protected environment, for the reason given. Only admins
+// may (the caller checks). It is audited as an emergency and, after
+// commit, reported to the emergency webhook.
+func (s *Service) OverrideValue(ctx context.Context, by audit.Actor, projectKey, flagKey, envKey string,
+	raw json.RawMessage, expectedRevision int64, reason string) (Value, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return Value{}, apperr.Invalid("reason", "is required for an emergency override")
+	}
+	var (
+		row valueRow
+		v   Value
+	)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var value json.RawMessage
+		var err error
+		if row, value, err = s.lockForChange(ctx, tx, projectKey, flagKey, envKey, raw, expectedRevision); err != nil {
+			return err
+		}
+		v, err = s.applyValue(ctx, tx, by, row, value, uuid.Nil, reason)
+		return err
+	})
+	if err != nil {
+		return Value{}, apperr.Wrap("overriding flag value", err)
+	}
+	s.changed(ctx, []uuid.UUID{row.envID})
+	s.emergency(Emergency{
+		Event: "flag.emergency_override", Project: projectKey, Environment: envKey, Flag: flagKey,
+		Before: row.v.Value, After: v.Value, Actor: by.Display, Reason: reason, At: v.UpdatedAt,
+	})
+	return v, nil
+}
+
+// lockForChange locks a value about to change and checks the change: the
+// flag is not archived, raw fits its type, and expectedRevision is current.
+// It returns the locked row and raw normalized.
+func (s *Service) lockForChange(ctx context.Context, tx pgx.Tx, projectKey, flagKey, envKey string,
+	raw json.RawMessage, expectedRevision int64) (valueRow, json.RawMessage, error) {
+	row, err := s.lockValue(ctx, tx, `p.key = $2 AND f.key = $3 AND e.key = $4`, projectKey, flagKey, envKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return valueRow{}, nil, apperr.NotFound(fmt.Sprintf("flag %q in environment %q of project %q", flagKey, envKey, projectKey))
+	}
+	if err != nil {
+		return valueRow{}, nil, err
+	}
+	if row.archived {
+		return valueRow{}, nil, apperr.Conflict("flag %q is archived; restore it before changing its values", flagKey)
+	}
+	// A value of the wrong type is wrong whatever the revision, so it is
+	// reported first.
+	value, err := row.v.Type.normalize(raw)
+	if err != nil {
+		return valueRow{}, nil, err
+	}
+	if row.v.Revision != expectedRevision {
+		return valueRow{}, nil, apperr.ConflictWith(map[string]any{"current": row.v},
+			"the value changed since revision %d; it is now at revision %d", expectedRevision, row.v.Revision)
+	}
+	return row, value, nil
+}
+
 // applyValue writes a value to a locked row, audits it, marks every other
 // pending request for it stale (PLAN A4) and bumps and notifies the
 // environment. applying is the request being applied, or uuid.Nil for a
-// direct change.
-func (s *Service) applyValue(ctx context.Context, tx pgx.Tx, by audit.Actor, row valueRow, value json.RawMessage, applying uuid.UUID) (Value, error) {
+// direct change; emergencyReason is the reason for an emergency override,
+// or empty.
+func (s *Service) applyValue(ctx context.Context, tx pgx.Tx, by audit.Actor, row valueRow, value json.RawMessage,
+	applying uuid.UUID, emergencyReason string) (Value, error) {
 	v := row.v
 	err := tx.QueryRow(ctx,
 		`UPDATE flag_values SET value = $3, revision = revision + 1, updated_at = now(), updated_by_user_id = $4
@@ -125,6 +174,7 @@ func (s *Service) applyValue(ctx context.Context, tx pgx.Tx, by audit.Actor, row
 	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 		Action: "flag.value.updated", TargetType: "flag", TargetID: row.flagID,
 		ProjectID: &row.projectID, EnvironmentID: &row.envID, Before: row.v.Value, After: v.Value,
+		Reason: emergencyReason,
 	}); err != nil {
 		return Value{}, err
 	}
