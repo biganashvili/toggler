@@ -43,6 +43,7 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 		auth: svc.Auth, flags: svc.Flags, sdkKeys: svc.SDKKeys,
 		logger: logger, limits: newLimits(), secureCookie: secureCookie, mux: http.NewServeMux(),
 	}
+	h.mux.HandleFunc("GET /api/v1/setup", h.setupStatus)
 	h.mux.HandleFunc("POST /api/v1/setup", h.setup)
 	h.mux.HandleFunc("POST /api/v1/auth/login", h.login)
 	h.mux.HandleFunc("POST /api/v1/auth/logout", h.logout)
@@ -80,6 +81,16 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.handler.ServeHTTP(w, r) }
+
+// setupStatus tells the UI whether to show the setup wizard.
+func (h *Handler) setupStatus(w http.ResponseWriter, r *http.Request) {
+	needed, err := h.auth.NeedsSetup(r.Context())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"needed": needed})
+}
 
 func (h *Handler) setup(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Email, Password string }

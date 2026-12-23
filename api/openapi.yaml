@@ -57,6 +57,22 @@ paths:
           $ref: "#/components/responses/Problem"
 
   /api/v1/setup:
+    get:
+      tags: [auth]
+      operationId: setupStatus
+      summary: Whether the first admin still has to be created.
+      description: >
+        `needed` is true while the install has no users. The admin UI shows
+        its setup wizard then, and the login form otherwise.
+      responses:
+        "200":
+          description: The setup status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupStatus"
+        default:
+          $ref: "#/components/responses/Problem"
     post:
       tags: [auth]
       operationId: setup
@@ -1165,6 +1181,14 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    SetupStatus:
+      type: object
+      required: [needed]
+      additionalProperties: false
+      properties:
+        needed:
+          type: boolean
+          description: True while the install has no users.
     Problem:
       type: object
       required: [type, title, status]

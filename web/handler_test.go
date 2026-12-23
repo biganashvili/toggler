@@ -1,0 +1,120 @@
+package web_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/biganashvili/toggler/web"
+)
+
+const indexHTML = `<!doctype html><title>Toggler</title><div id="root"></div>`
+
+func built() fstest.MapFS {
+	return fstest.MapFS{
+		"index.html":           {Data: []byte(indexHTML)},
+		"favicon.svg":          {Data: []byte("<svg/>")},
+		"assets/index-abc1.js": {Data: []byte("console.log(1)")},
+	}
+}
+
+func get(t *testing.T, h http.Handler, method, path string) *http.Response {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	return rec.Result()
+}
+
+func body(t *testing.T, r *http.Response) string {
+	t.Helper()
+	b, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestClientRoutesGetIndexHTMLThatIsNeverCached(t *testing.T) {
+	h := web.Handler(built())
+	for _, path := range []string{"/", "/login", "/projects/web/flags/new-checkout"} {
+		r := get(t, h, "GET", path)
+		if r.StatusCode != http.StatusOK || body(t, r) != indexHTML {
+			t.Errorf("GET %s = %d, want 200 with index.html", path, r.StatusCode)
+		}
+		if got := r.Header.Get("Content-Type"); got != "text/html; charset=utf-8" {
+			t.Errorf("GET %s Content-Type = %q, want text/html", path, got)
+		}
+		if got := r.Header.Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("GET %s Cache-Control = %q, want no-cache so a new release is picked up", path, got)
+		}
+	}
+}
+
+func TestHashedAssetsAreCachedForever(t *testing.T) {
+	r := get(t, web.Handler(built()), "GET", "/assets/index-abc1.js")
+	if r.StatusCode != http.StatusOK || body(t, r) != "console.log(1)" {
+		t.Fatalf("GET asset = %d, want 200 with the file", r.StatusCode)
+	}
+	if got := r.Header.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Errorf("asset Cache-Control = %q, want immutable", got)
+	}
+}
+
+func TestOtherFilesAreServedButNotCachedForever(t *testing.T) {
+	r := get(t, web.Handler(built()), "GET", "/favicon.svg")
+	if r.StatusCode != http.StatusOK || body(t, r) != "<svg/>" {
+		t.Fatalf("GET /favicon.svg = %d, want 200 with the file", r.StatusCode)
+	}
+	if got := r.Header.Get("Cache-Control"); got != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", got)
+	}
+}
+
+func TestMissingFilesAre404NotIndexHTML(t *testing.T) {
+	h := web.Handler(built())
+	// A missing asset answered with index.html would be parsed as a script.
+	for _, path := range []string{"/assets/index-old9.js", "/robots.txt", "/api/v2/flags", "/sdk/v2/flags"} {
+		if r := get(t, h, "GET", path); r.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, r.StatusCode)
+		}
+	}
+}
+
+func TestOnlyGetAndHeadAreAllowed(t *testing.T) {
+	h := web.Handler(built())
+	if r := get(t, h, "HEAD", "/"); r.StatusCode != http.StatusOK {
+		t.Errorf("HEAD / = %d, want 200", r.StatusCode)
+	}
+	r := get(t, h, "POST", "/login")
+	if r.StatusCode != http.StatusMethodNotAllowed || r.Header.Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST /login = %d Allow=%q, want 405 with Allow: GET, HEAD", r.StatusCode, r.Header.Get("Allow"))
+	}
+}
+
+func TestPagesCarrySecurityHeaders(t *testing.T) {
+	r := get(t, web.Handler(built()), "GET", "/")
+	want := map[string]string{
+		"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+		"X-Content-Type-Options":  "nosniff",
+		"Referrer-Policy":         "same-origin",
+	}
+	for k, v := range want {
+		if got := r.Header.Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+}
+
+func TestAProgramBuiltWithoutTheUISaysHowToBuildIt(t *testing.T) {
+	r := get(t, web.Handler(fstest.MapFS{".gitkeep": {}}), "GET", "/")
+	b := body(t, r)
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("GET / = %d %q, want a 200 HTML page", r.StatusCode, r.Header.Get("Content-Type"))
+	}
+	if want := "npm --prefix web run build"; !strings.Contains(b, want) {
+		t.Errorf("page = %q, want it to mention %q", b, want)
+	}
+}

@@ -15,7 +15,7 @@ func TestAPIErrorsAreProblemJSON(t *testing.T) {
 		wantProblem(t, call(t, srv.URL, "GET", "/api/v1/nope", nil, nil), http.StatusNotFound)
 	})
 	t.Run("wrong method", func(t *testing.T) {
-		wantProblem(t, call(t, srv.URL, "GET", "/api/v1/setup", nil, nil), http.StatusMethodNotAllowed)
+		wantProblem(t, call(t, srv.URL, "DELETE", "/api/v1/setup", nil, nil), http.StatusMethodNotAllowed)
 	})
 	t.Run("not JSON", func(t *testing.T) {
 		resp, err := http.Post(srv.URL+"/api/v1/setup", "application/x-www-form-urlencoded", strings.NewReader("email=a"))
