@@ -86,6 +86,22 @@ describe("a new install", () => {
     expect(screen.getByRole("button", { name: /log out/i })).toBeTruthy();
   });
 
+  it("leaves the new admin with a session that survives a reload", async () => {
+    const { api } = fakeServer();
+    const first = render(<App api={api} />);
+
+    await screen.findByRole("heading", { name: /set up toggler/i });
+    await userEvent.type(screen.getByLabelText(/email/i), admin.email);
+    await userEvent.type(screen.getByLabelText(/^password/i), admin.password);
+    await userEvent.type(screen.getByLabelText(/confirm password/i), admin.password);
+    await userEvent.click(screen.getByRole("button", { name: /create admin/i }));
+    await screen.findByText(admin.email);
+
+    first.unmount();
+    render(<App api={api} />);
+    expect(await screen.findByText(admin.email)).toBeTruthy();
+  });
+
   it("does not submit when the two passwords differ", async () => {
     const { api, calls } = fakeServer();
     render(<App api={api} />);
