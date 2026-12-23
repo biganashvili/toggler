@@ -16,3 +16,4 @@ Event streams are the one exception to checking the body, because their bodies n
 
 - Every new endpoint must be added to the spec and exercised by an e2e test, or `go test ./...` fails.
 - The check runs in each test package that uses the harness, so each such package must exercise every documented operation.
+- The contract covers the API under `/api` and `/sdk`, not the admin UI's pages. The server program also serves the UI at `/` (PLAN T2), and those pages answer 200 at paths the spec doesn't document. Tests fetch them with a plain HTTP client, not the checking one (`e2e/ui_test.go`).

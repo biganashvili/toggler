@@ -49,9 +49,9 @@ dependencies are installed.) The REST API under /api/v1 works without it.</p>
 `
 
 // Handler serves files from site, a Vite build. Paths with no matching file
-// are client routes and get index.html, except paths that look like files or
-// sit under /assets/, /api/ or /sdk/, which get 404: a missing script
-// answered with a page would fail confusingly.
+// are client routes and get index.html, except paths under /assets/ or a
+// server route (see serverRoutes), which get 404: a missing script or a
+// mistyped API call answered with a page would fail confusingly.
 func Handler(site fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -59,18 +59,18 @@ func Handler(site fs.FS) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		h := w.Header()
-		h.Set("Content-Security-Policy", contentSecurityPolicy)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "same-origin")
+		header := w.Header()
+		header.Set("Content-Security-Policy", contentSecurityPolicy)
+		header.Set("X-Content-Type-Options", "nosniff")
+		header.Set("Referrer-Policy", "same-origin")
 
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if name != "" && name != "index.html" {
 			if data, err := fs.ReadFile(site, name); err == nil {
 				if strings.HasPrefix(name, "assets/") {
-					h.Set("Cache-Control", cacheForever)
+					header.Set("Cache-Control", cacheForever)
 				} else {
-					h.Set("Cache-Control", cacheRevalidate)
+					header.Set("Cache-Control", cacheRevalidate)
 				}
 				serve(w, r, name, data)
 				return
@@ -82,7 +82,7 @@ func Handler(site fs.FS) http.Handler {
 				return
 			}
 		}
-		h.Set("Cache-Control", cacheRevalidate)
+		header.Set("Cache-Control", cacheRevalidate)
 		index, err := fs.ReadFile(site, "index.html")
 		if err != nil {
 			index = []byte(notBuilt)
@@ -91,15 +91,20 @@ func Handler(site fs.FS) http.Handler {
 	})
 }
 
+// serverRoutes are the first path segments the server program serves itself
+// (internal/app newRoutes, and SPEC §1 for those still to come), plus the
+// UI's own hashed assets. Keep it in step when adding a top-level route.
+var serverRoutes = map[string]bool{
+	"assets": true, "api": true, "sdk": true, "ofrep": true,
+	"healthz": true, "readyz": true, "metrics": true,
+}
+
 // isClientRoute reports whether name, which matched no file, is a path the
-// UI's own router handles.
+// UI's own router handles. A dot doesn't make it a file: flag keys may
+// contain dots.
 func isClientRoute(name string) bool {
-	for _, prefix := range []string{"assets/", "api/", "sdk/"} {
-		if strings.HasPrefix(name, prefix) {
-			return false
-		}
-	}
-	return path.Ext(name) == ""
+	first, _, _ := strings.Cut(name, "/")
+	return !serverRoutes[first]
 }
 
 func serve(w http.ResponseWriter, r *http.Request, name string, data []byte) {

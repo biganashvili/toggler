@@ -75,6 +75,14 @@ function useSubmit() {
   return { error, setError, busy, submit };
 }
 
+/** Logs in and hands over the user, or returns the reason it failed. */
+async function logIn(api: Api, body: { email: string; password: string }, onDone: (u: User) => void) {
+  const login = await api.POST("/api/v1/auth/login", { body });
+  if (!login.data) return problemMessage(login.error);
+  onDone(login.data);
+  return undefined;
+}
+
 function SetupWizard({
   api,
   onDone,
@@ -103,10 +111,7 @@ function SetupWizard({
       }
       if (!created.data) return problemMessage(created.error);
       // Setup creates the admin but no session; log in with the same details.
-      const login = await api.POST("/api/v1/auth/login", { body: { email, password } });
-      if (!login.data) return problemMessage(login.error);
-      onDone(login.data);
-      return undefined;
+      return logIn(api, { email, password }, onDone);
     });
   };
 
@@ -141,12 +146,7 @@ function LoginForm({ api, notice, onDone }: { api: Api; notice?: string; onDone:
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const body = { email: String(f.get("email")), password: String(f.get("password")) };
-    void submit(async () => {
-      const login = await api.POST("/api/v1/auth/login", { body });
-      if (!login.data) return problemMessage(login.error);
-      onDone(login.data);
-      return undefined;
-    });
+    void submit(() => logIn(api, body, onDone));
   };
 
   return (
