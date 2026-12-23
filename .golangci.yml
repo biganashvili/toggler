@@ -25,6 +25,12 @@ linters:
       - path: internal/sdk/(sdk|stream)\.go
         linters: [gosec]
         text: "G705:"
+      # The admin UI handler writes files from the embedded Vite build, or a
+      # fixed page when there is none. The request only picks which file;
+      # nothing from it is written, so there is no XSS.
+      - path: web/web\.go
+        linters: [gosec]
+        text: "G705:"
 formatters:
   enable:
     - gofmt
