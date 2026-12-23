@@ -84,15 +84,40 @@ type ChangeFunc func(ctx context.Context, environmentIDs []uuid.UUID)
 
 // Service manages one tenant's projects, environments and flags.
 type Service struct {
-	pool    *pgxpool.Pool
-	tenant  tenants.Tenant
-	changed ChangeFunc
+	pool      *pgxpool.Pool
+	tenant    tenants.Tenant
+	changed   ChangeFunc
+	emergency EmergencyFunc
+}
+
+// EmergencyFunc is told, after commit, of every change that bypassed
+// approval (PLAN A5, A8); it must not block.
+type EmergencyFunc func(Emergency)
+
+// Emergency events (SPEC §6).
+const (
+	EventEmergencyOverride  = "flag.emergency_override"
+	EventProtectionDisabled = "environment.protection_disabled"
+)
+
+// Emergency is the emergency webhook's payload (SPEC §6).
+type Emergency struct {
+	Event       string          `json:"event"` // one of the Event constants
+	Project     string          `json:"project"`
+	Environment string          `json:"environment"`
+	Flag        string          `json:"flag,omitempty"`
+	Before      json.RawMessage `json:"before,omitempty"`
+	After       json.RawMessage `json:"after,omitempty"`
+	Actor       string          `json:"actor"`
+	Reason      string          `json:"reason"`
+	At          time.Time       `json:"at"`
 }
 
 // NewService returns a Service. changed is called after every change to what
-// an environment serves.
-func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc) *Service {
-	return &Service{pool: pool, tenant: tenant, changed: changed}
+// an environment serves, emergency after every change that bypassed
+// approval.
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc, emergency EmergencyFunc) *Service {
+	return &Service{pool: pool, tenant: tenant, changed: changed, emergency: emergency}
 }
 
 // CreateProject creates an empty project.
@@ -283,4 +308,14 @@ func nameOr(name, key string) string {
 func isUniqueViolation(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23505"
+}
+
+// requiredReason trims the reason an admin gives for bypassing approval
+// (PLAN A5, A8); purpose says what it is required for.
+func requiredReason(reason, purpose string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "", apperr.Invalid("reason", "is required "+purpose)
+	}
+	return reason, nil
 }

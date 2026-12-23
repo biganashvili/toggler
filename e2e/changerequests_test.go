@@ -20,7 +20,7 @@ func protect(t *testing.T, srv *servertest.Server, admin *http.Cookie, env strin
 	wantStatus(t, r, http.StatusOK)
 }
 
-func TestAdminsCanProtectAnEnvironmentButNotYetUnprotectIt(t *testing.T) {
+func TestOnlyAdminsCanProtectAnEnvironment(t *testing.T) {
 	srv, admin := adminSession(t, servertest.DefaultEnv(t))
 	shopProdSDKKey(t, srv, admin)
 	_, member := newUser(t, srv, admin, "dana@example.com", "member")
@@ -43,9 +43,6 @@ func TestAdminsCanProtectAnEnvironmentButNotYetUnprotectIt(t *testing.T) {
 	}
 	// Members may still rename and reorder.
 	wantStatus(t, call(t, srv.URL, "PATCH", path, map[string]any{"name": "Production"}, member), http.StatusOK)
-	// Turning protection off fires the emergency webhook (A8), which comes
-	// with #25; until then it is refused.
-	wantProblem(t, call(t, srv.URL, "PATCH", path, map[string]any{"protected": false}, admin), http.StatusConflict)
 }
 
 // protectedShop sets up project shop with a protected prod (needing

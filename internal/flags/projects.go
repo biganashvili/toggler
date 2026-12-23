@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
@@ -146,6 +147,7 @@ type EnvironmentEdit struct {
 	Position          *int // 1-based place among the project's environments
 	Protected         *bool
 	RequiredApprovals *int
+	Reason            string // required to turn protection off (PLAN A8)
 }
 
 // ChangesProtection reports whether the edit touches protection settings.
@@ -164,7 +166,10 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 	if e.RequiredApprovals != nil && *e.RequiredApprovals < 1 {
 		return Environment{}, apperr.Invalid("required_approvals", "must be at least 1")
 	}
-	var edited Environment
+	var (
+		edited      Environment
+		unprotected bool
+	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, projectKey)
 		if err != nil {
@@ -200,7 +205,7 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 			}
 			edited.SortOrder = *e.Position
 		}
-		if err := s.protect(ctx, tx, by, projectID, &edited, e); err != nil {
+		if unprotected, err = s.protect(ctx, tx, by, projectID, &edited, e); err != nil {
 			return err
 		}
 		if !renamed && !moved {
@@ -215,6 +220,12 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 	})
 	if err != nil {
 		return Environment{}, apperr.Wrap("editing environment", err)
+	}
+	if unprotected {
+		s.emergency(Emergency{
+			Event: EventProtectionDisabled, Project: projectKey, Environment: envKey,
+			Actor: by.Display, Reason: strings.TrimSpace(e.Reason), At: time.Now().UTC(),
+		})
 	}
 	return edited, nil
 }
@@ -269,32 +280,37 @@ func (s *Service) ArchiveProject(ctx context.Context, by audit.Actor, key string
 }
 
 // protect applies an edit's protection settings to env, auditing them
-// separately from renames and moves.
-func (s *Service) protect(ctx context.Context, tx pgx.Tx, by audit.Actor, projectID uuid.UUID, env *Environment, e EnvironmentEdit) error {
+// separately from renames and moves, and reports whether it turned
+// protection off. That bypasses approval, so it needs a reason and is
+// audited as an emergency (PLAN A8); pending requests stay open.
+func (s *Service) protect(ctx context.Context, tx pgx.Tx, by audit.Actor, projectID uuid.UUID, env *Environment,
+	e EnvironmentEdit) (unprotected bool, err error) {
 	before := *env
 	if e.Protected != nil {
-		// Turning protection off must be audited as an emergency and fire
-		// the webhook (PLAN A8), which come with #25. Until then, refuse
-		// rather than turn it off silently.
-		if before.Protected && !*e.Protected {
-			return apperr.Conflict("turning protection off is not available yet")
-		}
 		env.Protected = *e.Protected
 	}
 	if e.RequiredApprovals != nil {
 		env.RequiredApprovals = *e.RequiredApprovals
 	}
 	if env.Protected == before.Protected && env.RequiredApprovals == before.RequiredApprovals {
-		return nil
+		return false, nil
+	}
+	unprotected = before.Protected && !env.Protected
+	reason := "" // only turning protection off is an emergency
+	if unprotected {
+		if reason, err = requiredReason(e.Reason, "to turn protection off"); err != nil {
+			return false, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET protected = $2, required_approvals = $3 WHERE id = $1`,
 		env.ID, env.Protected, env.RequiredApprovals); err != nil {
-		return err
+		return false, err
 	}
-	return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+	return unprotected, audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 		Action: "environment.protection_changed", TargetType: "environment", TargetID: env.ID,
 		ProjectID: &projectID, EnvironmentID: &env.ID,
 		Before: map[string]any{"protected": before.Protected, "required_approvals": before.RequiredApprovals},
 		After:  map[string]any{"protected": env.Protected, "required_approvals": env.RequiredApprovals},
+		Reason: reason,
 	})
 }

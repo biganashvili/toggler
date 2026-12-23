@@ -17,6 +17,9 @@ type Event struct {
 	ProjectID     *uuid.UUID
 	EnvironmentID *uuid.UUID
 	Before, After any // marshalled to JSON; nil for none
+	// Reason is why an Admin bypassed approval (PLAN A5, A8). An event with
+	// one is an emergency.
+	Reason string
 }
 
 // Record writes e in tx, so the event exists exactly when the change does.
@@ -35,10 +38,11 @@ func Record(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, by Actor, e Even
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO audit_events (id, tenant_id, actor_type, actor_id, actor_display, action,
-		                           target_type, target_id, project_id, environment_id, before, after)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		                           target_type, target_id, project_id, environment_id, before, after,
+		                           emergency, reason)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 <> '', nullif($13, ''))`,
 		uuid.Must(uuid.NewV7()), tenantID, by.Type, actorID, by.Display, e.Action,
-		e.TargetType, e.TargetID, e.ProjectID, e.EnvironmentID, before, after)
+		e.TargetType, e.TargetID, e.ProjectID, e.EnvironmentID, before, after, e.Reason)
 	if err != nil {
 		return fmt.Errorf("recording %s: %w", e.Action, err)
 	}

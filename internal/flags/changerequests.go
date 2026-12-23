@@ -312,7 +312,7 @@ func (s *Service) lockValueTarget(ctx context.Context, tx pgx.Tx, by audit.Actor
 		return lockedTarget{}, err
 	}
 	t := lockedTarget{apply: func() ([]uuid.UUID, error) {
-		_, err := s.applyValue(ctx, tx, by, row, cr.ProposedValue, cr.ID)
+		_, err := s.applyValue(ctx, tx, by, row, cr.ProposedValue, cr.ID, "")
 		return []uuid.UUID{row.envID}, err
 	}}
 	if row.archived || row.v.Revision != *cr.BaseRevision {
