@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -20,19 +21,45 @@ type response struct {
 }
 
 // call sends method path with an optional JSON body and session cookie.
+// It stops the test on a transport or contract error, so it may only run
+// on the test's goroutine (t.Fatal); from other goroutines, use goCall.
 func call(t *testing.T, base, method, path string, body any, cookie *http.Cookie) response {
 	t.Helper()
+	r, err := do(base, method, path, body, cookie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// goCall sends the request as call does, on a goroutine of its own, and
+// delivers the response. A transport or contract error fails the test
+// without stopping it and delivers status 0.
+func goCall(t *testing.T, base, method, path string, body any, cookie *http.Cookie) <-chan response {
+	t.Helper()
+	ch := make(chan response, 1)
+	go func() {
+		r, err := do(base, method, path, body, cookie)
+		if err != nil {
+			t.Error(err)
+		}
+		ch <- r
+	}()
+	return ch
+}
+
+func do(base, method, path string, body any, cookie *http.Cookie) (response, error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			t.Fatal(err)
+			return response{}, err
 		}
 		rd = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, base+path, rd)
 	if err != nil {
-		t.Fatal(err)
+		return response{}, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -42,13 +69,13 @@ func call(t *testing.T, base, method, path string, body any, cookie *http.Cookie
 	}
 	resp, err := servertest.Client().Do(req)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
+		return response{}, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	r := response{Status: resp.StatusCode, Header: resp.Header, Cookies: resp.Cookies(), Raw: string(raw)}
 	_ = json.Unmarshal(raw, &r.Body)
-	return r
+	return r, nil
 }
 
 // wantStatus fails the test unless r has the given status.

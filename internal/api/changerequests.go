@@ -61,18 +61,28 @@ func (h *Handler) reviewChangeRequest(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
+	comment, ok := h.optionalComment(w, r)
+	if !ok {
+		return
+	}
+	cr, err := decide(r.Context(), actor(r), id, comment)
+	h.respondChangeRequest(w, r, cr, err)
+}
+
+// optionalComment reads an optional {comment} body; an empty body is no
+// comment. It reports false after writing a problem.
+func (h *Handler) optionalComment(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var in struct {
 		Comment string `json:"comment"`
 	}
-	if r.ContentLength != 0 && r.Body != http.NoBody {
-		if !h.decode(w, r, &in) {
-			return
-		}
-	} else {
+	if r.ContentLength == 0 || r.Body == http.NoBody {
 		_, _ = io.Copy(io.Discard, r.Body)
+		return "", true
 	}
-	cr, err := decide(r.Context(), actor(r), id, in.Comment)
-	h.respondChangeRequest(w, r, cr, err)
+	if !h.decode(w, r, &in) {
+		return "", false
+	}
+	return in.Comment, true
 }
 
 func (h *Handler) respondChangeRequest(w http.ResponseWriter, r *http.Request, cr flags.ChangeRequest, err error) {

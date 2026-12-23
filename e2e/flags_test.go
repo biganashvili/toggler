@@ -143,24 +143,6 @@ func TestArchivingTwiceOrRestoringAFlagInUseIsAConflict(t *testing.T) {
 	wantProblem(t, flagAction(t, srv, c, "nope", "archive"), http.StatusNotFound)
 }
 
-func TestArchiveAndRestoreAreRefusedInAProjectWithAProtectedEnvironment(t *testing.T) {
-	env := servertest.DefaultEnv(t)
-	srv, c := adminSession(t, env)
-	key := shopProdSDKKey(t, srv, c)
-	createFlag(t, srv, c, "new-checkout", false)
-	createFlag(t, srv, c, "old-banner", "Sale")
-	wantStatus(t, flagAction(t, srv, c, "old-banner", "archive"), http.StatusOK)
-	// Until change requests cover them (#24), archive and restore in a
-	// project with a protected environment must not skip approval.
-	protect(t, srv, c, "prod", 1)
-
-	wantProblem(t, flagAction(t, srv, c, "new-checkout", "archive"), http.StatusConflict)
-	wantProblem(t, flagAction(t, srv, c, "old-banner", "restore"), http.StatusConflict)
-	if _, served := servedFlags(t, srv, key)["new-checkout"]; !served {
-		t.Error("a refused archive stopped serving the flag")
-	}
-}
-
 func TestNameAndDescriptionCanBeEdited(t *testing.T) {
 	srv, c := adminSession(t, servertest.DefaultEnv(t))
 	shopProdSDKKey(t, srv, c)
@@ -220,8 +202,7 @@ func TestAValueChangeRacingAnArchiveWaitsAndIsRefused(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE flags SET archived_at = now() WHERE key = 'new-checkout'`); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan response)
-	go func() { done <- setValue(t, srv, c, "new-checkout", "prod", true, 1) }()
+	done := goCall(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/prod", map[string]any{"value": true, "expected_revision": 1}, c)
 	select {
 	case r := <-done:
 		t.Fatalf("the value change finished (%d) while an archive held the flag", r.Status)

@@ -30,6 +30,18 @@ const (
 	StatusExpired   = "expired"
 )
 
+// Change request kinds (SPEC §2). An archive request covers both
+// directions: its base and proposed values are {"archived": bool}.
+const (
+	KindSetValue = "set_value"
+	KindArchive  = "archive"
+)
+
+// archivedState is the base and proposed value of an archive request.
+type archivedState struct {
+	Archived bool `json:"archived"`
+}
+
 // Review decisions.
 const (
 	DecisionApprove = "approve"
@@ -89,14 +101,35 @@ func (s *Service) requestValue(ctx context.Context, tx pgx.Tx, by audit.Actor, r
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO change_requests (id, kind, flag_id, environment_id, requested_by_user_id, comment,
 		                              base_revision, base_value, proposed_value, expires_at)
-		 VALUES ($1, 'set_value', $2, $3, $4, $5, $6, $7, $8, now() + $9::interval)`,
-		id, row.flagID, row.envID, by.UserID, comment, row.v.Revision, row.v.Value, value, changeRequestTTL); err != nil {
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + $10::interval)`,
+		id, KindSetValue, row.flagID, row.envID, by.UserID, comment, row.v.Revision, row.v.Value, value, changeRequestTTL); err != nil {
 		return ChangeRequest{}, err
 	}
 	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 		Action: "change_request.created", TargetType: "change_request", TargetID: id,
 		ProjectID: &row.projectID, EnvironmentID: &row.envID,
 		Before: row.v.Value, After: value,
+	}); err != nil {
+		return ChangeRequest{}, err
+	}
+	return s.readRequest(ctx, tx, id)
+}
+
+// requestArchive records a pending request to archive or restore a locked
+// flag, in a project with a protected environment.
+func (s *Service) requestArchive(ctx context.Context, tx pgx.Tx, by audit.Actor, ref flagRef, c archiveChange, comment string) (ChangeRequest, error) {
+	id := uuid.Must(uuid.NewV7())
+	base, proposed := archivedState{ref.archived}, archivedState{c.archive}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO change_requests (id, kind, flag_id, requested_by_user_id, comment,
+		                              base_value, proposed_value, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval)`,
+		id, KindArchive, ref.flagID, by.UserID, comment, base, proposed, changeRequestTTL); err != nil {
+		return ChangeRequest{}, err
+	}
+	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+		Action: "change_request.created", TargetType: "change_request", TargetID: id,
+		ProjectID: &ref.projectID, Before: base, After: proposed,
 	}); err != nil {
 		return ChangeRequest{}, err
 	}
@@ -155,29 +188,26 @@ func (s *Service) ListChangeRequests(ctx context.Context, q ChangeRequestQuery) 
 }
 
 // Approve records the caller's approval. The approval that reaches the
-// environment's required approvals applies the change in the same
-// transaction, after checking its base is still current (PLAN A3, A4). If
-// it isn't, the request goes stale and the error is a conflict.
+// required approvals applies the change in the same transaction, after
+// checking its base is still current (PLAN A3, A4). If it isn't, the
+// request goes stale and the error is a conflict.
 func (s *Service) Approve(ctx context.Context, by audit.Actor, id uuid.UUID, comment string) (ChangeRequest, error) {
 	var (
-		cr      ChangeRequest
-		stale   bool
-		applied *uuid.UUID
+		cr     ChangeRequest
+		stale  string
+		envIDs []uuid.UUID
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Every value change locks the value before any change request,
-		// so this finds the request's value without locking the request
-		// first; review then locks the request and checks it is pending.
-		target, err := s.readRequest(ctx, tx, id)
+		// Every change locks what it changes before any change request:
+		// the flag row (FOR UPDATE to archive or restore, FOR SHARE with
+		// the value row FOR UPDATE to set a value), then requests. So this
+		// finds the request's target without locking the request first;
+		// review then locks the request and checks it is pending.
+		read, err := s.readRequest(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		row, err := s.lockValue(ctx, tx, `f.id = (SELECT flag_id FROM change_requests WHERE id = $2)
-			AND e.id = (SELECT environment_id FROM change_requests WHERE id = $2)`, target.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			// The project was archived, which marked its requests stale.
-			return apperr.Conflict("this change request is %s, not pending", StatusStale)
-		}
+		target, err := s.lockTarget(ctx, tx, by, read)
 		if err != nil {
 			return err
 		}
@@ -190,11 +220,11 @@ func (s *Service) Approve(ctx context.Context, by audit.Actor, id uuid.UUID, com
 		if approvals(cr) < cr.RequiredApprovals {
 			return nil
 		}
-		if row.archived || row.v.Revision != *cr.BaseRevision {
-			stale = true
+		if target.outdated != "" {
+			stale = target.outdated
 			return s.markStale(ctx, tx, by, `cr.id = $3`, id)
 		}
-		if _, err := s.applyValue(ctx, tx, by, row, cr.ProposedValue, id); err != nil {
+		if envIDs, err = target.apply(); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx,
@@ -208,25 +238,87 @@ func (s *Service) Approve(ctx context.Context, by audit.Actor, id uuid.UUID, com
 		}
 		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "change_request.applied", TargetType: "change_request", TargetID: id,
-			ProjectID: &row.projectID, EnvironmentID: &row.envID,
+			ProjectID: &cr.projectID, EnvironmentID: cr.envID,
 			After: map[string]any{"requested_by": cr.RequestedBy.Email, "approved_by": approvers},
 		}); err != nil {
 			return err
 		}
-		applied = &row.envID
 		cr, err = s.readRequest(ctx, tx, id)
 		return err
 	})
 	if err != nil {
 		return ChangeRequest{}, apperr.Wrap("approving change request", err)
 	}
-	if stale {
-		return ChangeRequest{}, apperr.Conflict("the value changed since this request was made; it is now stale and must be made again")
+	if stale != "" {
+		return ChangeRequest{}, apperr.Conflict("%s since this request was made; it is now stale and must be made again", stale)
 	}
-	if applied != nil {
-		s.changed(ctx, []uuid.UUID{*applied})
-	}
+	s.changed(ctx, envIDs)
 	return cr, nil
+}
+
+// lockedTarget is what a request changes, locked: why the request's base
+// is out of date (empty if it is current), and how to apply the request,
+// returning the environments to refresh.
+type lockedTarget struct {
+	outdated string
+	apply    func() ([]uuid.UUID, error)
+}
+
+// lockTarget locks what cr changes: the flag for archive, the value for
+// set_value.
+func (s *Service) lockTarget(ctx context.Context, tx pgx.Tx, by audit.Actor, cr ChangeRequest) (lockedTarget, error) {
+	if cr.Kind == KindArchive {
+		return s.lockArchiveTarget(ctx, tx, by, cr)
+	}
+	return s.lockValueTarget(ctx, tx, by, cr)
+}
+
+// errTargetGone is approving a request whose project was archived, which
+// marked it stale; its target can no longer be found.
+var errTargetGone = apperr.Conflict("this change request is %s, not pending", StatusStale)
+
+func (s *Service) lockArchiveTarget(ctx context.Context, tx pgx.Tx, by audit.Actor, cr ChangeRequest) (lockedTarget, error) {
+	ref, err := s.findFlag(ctx, tx, cr.Project, cr.Flag, true)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return lockedTarget{}, errTargetGone
+	}
+	if err != nil {
+		return lockedTarget{}, err
+	}
+	var base, proposed archivedState
+	if err := json.Unmarshal(cr.BaseValue, &base); err != nil {
+		return lockedTarget{}, err
+	}
+	if err := json.Unmarshal(cr.ProposedValue, &proposed); err != nil {
+		return lockedTarget{}, err
+	}
+	t := lockedTarget{apply: func() ([]uuid.UUID, error) {
+		_, envIDs, err := s.applyArchived(ctx, tx, by, ref, archiveChangeTo(proposed.Archived), cr.ID)
+		return envIDs, err
+	}}
+	if ref.archived != base.Archived {
+		t.outdated = "the flag was archived or restored"
+	}
+	return t, nil
+}
+
+func (s *Service) lockValueTarget(ctx context.Context, tx pgx.Tx, by audit.Actor, cr ChangeRequest) (lockedTarget, error) {
+	row, err := s.lockValue(ctx, tx, `f.id = (SELECT flag_id FROM change_requests WHERE id = $2)
+		AND e.id = (SELECT environment_id FROM change_requests WHERE id = $2)`, cr.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return lockedTarget{}, errTargetGone
+	}
+	if err != nil {
+		return lockedTarget{}, err
+	}
+	t := lockedTarget{apply: func() ([]uuid.UUID, error) {
+		_, err := s.applyValue(ctx, tx, by, row, cr.ProposedValue, cr.ID)
+		return []uuid.UUID{row.envID}, err
+	}}
+	if row.archived || row.v.Revision != *cr.BaseRevision {
+		t.outdated = "the value changed"
+	}
+	return t, nil
 }
 
 // Reject records the caller's rejection, which ends the request: one is
@@ -370,7 +462,12 @@ func approvals(cr ChangeRequest) int {
 // conditions starting with AND.
 const requestSelect = `
 	SELECT cr.id, cr.kind, p.key, f.key, e.key, cr.status, cr.comment,
-	       cr.base_revision, cr.base_value, cr.proposed_value, coalesce(e.required_approvals, 1),
+	       cr.base_revision, cr.base_value, cr.proposed_value,
+	       -- An archive request needs the most any protected environment
+	       -- of its project needs (SPEC §6 [spec decision]).
+	       coalesce(e.required_approvals,
+	                (SELECT max(pe.required_approvals) FROM environments pe
+	                  WHERE pe.project_id = p.id AND pe.protected), 1),
 	       rq.id, rq.email, cr.created_at, cr.expires_at, cr.applied_at, ap.id, ap.email,
 	       p.id, cr.environment_id
 	  FROM change_requests cr

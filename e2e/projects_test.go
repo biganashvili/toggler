@@ -274,10 +274,8 @@ func TestChangesRacingAProjectArchiveWaitAndFindNothing(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE projects SET archived_at = now() WHERE key = 'shop'`); err != nil {
 		t.Fatal(err)
 	}
-	value := make(chan response)
-	key := make(chan response)
-	go func() { value <- setValue(t, srv, c, "new-checkout", "prod", true, 1) }()
-	go func() { key <- call(t, srv.URL, "POST", "/api/v1/projects/shop/environments/prod/sdk-keys", nil, c) }()
+	value := goCall(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/prod", map[string]any{"value": true, "expected_revision": 1}, c)
+	key := goCall(t, srv.URL, "POST", "/api/v1/projects/shop/environments/prod/sdk-keys", nil, c)
 	select {
 	case r := <-value:
 		t.Fatalf("the value change finished (%d) while an archive held the project", r.Status)

@@ -71,7 +71,7 @@ change_requests(id, kind TEXT CHECK (kind IN ('set_value','archive')),
                 environment_id NULL,             -- NULL for kind = 'archive' (applies to the whole flag)
                 flag_id,
                 requested_by_user_id, comment,
-                base_revision BIGINT NULL, base_value JSONB NULL, proposed_value JSONB NULL,  -- NULL for 'archive'
+                base_revision BIGINT NULL, base_value JSONB NULL, proposed_value JSONB NULL,  -- for 'archive': {"archived": bool}, base_revision NULL
                 status TEXT CHECK (status IN ('pending','applied','rejected','stale','cancelled','expired')),
                 created_at, expires_at,          -- default created_at + 14 days [spec decision]
                 applied_at NULL, applied_by_user_id NULL)
