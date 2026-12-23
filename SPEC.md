@@ -170,7 +170,7 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /auth/login`, `POST /auth/logout`, `GET /me`, `POST /setup` (first admin, only when there are no users), `POST /auth/set-password` `{token, password}` (with a password link; no session) |
+| Auth | `POST /auth/login`, `POST /auth/logout`, `GET /me`, `GET /setup` (`{needed}`: true while there are no users, so the UI shows its setup wizard), `POST /setup` (first admin, only when there are no users), `POST /auth/set-password` `{token, password}` (with a password link; no session) |
 | Users (admin) | `GET/POST /users` (`{email, role}`; returns a password link), `PATCH /users/{id}` (role, disable/enable; the last enabled admin can't be demoted or disabled), `POST /users/{id}/reset-password` (returns a new password link; the old password, any earlier link and the user's sessions stop at once) |
 | API tokens | `GET/POST /tokens`, `DELETE /tokens/{id}` |
 | Projects | `GET/POST /projects`, `GET/PATCH /projects/{p}`, `POST /projects/{p}/archive` |

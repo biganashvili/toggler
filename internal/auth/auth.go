@@ -112,6 +112,13 @@ func (s *Service) Setup(ctx context.Context, email, password string) (User, erro
 	return u, nil
 }
 
+// NeedsSetup reports whether the install still has no users, so its first
+// admin can be created with Setup.
+func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
+	done, err := s.setUpAlready(ctx)
+	return !done, err
+}
+
 func (s *Service) setUpAlready(ctx context.Context) (bool, error) {
 	var exists bool
 	err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users)").Scan(&exists)

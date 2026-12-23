@@ -116,3 +116,21 @@ func TestSetupRejectsInvalidInput(t *testing.T) {
 	}
 	wantStatus(t, attemptSetup(t, srv, adminEmail), http.StatusCreated)
 }
+
+func TestSetupStatusSaysWhetherTheFirstAdminIsStillNeeded(t *testing.T) {
+	srv := servertest.Start(t, servertest.DefaultEnv(t))
+
+	before := call(t, srv.URL, "GET", "/api/v1/setup", nil, nil)
+	wantStatus(t, before, http.StatusOK)
+	if before.Body["needed"] != true {
+		t.Fatalf("before setup GET /setup = %s, want needed true", before.Raw)
+	}
+
+	wantStatus(t, attemptSetup(t, srv, adminEmail), http.StatusCreated)
+
+	after := call(t, srv.URL, "GET", "/api/v1/setup", nil, nil)
+	wantStatus(t, after, http.StatusOK)
+	if after.Body["needed"] != false {
+		t.Fatalf("after setup GET /setup = %s, want needed false", after.Raw)
+	}
+}

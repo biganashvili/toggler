@@ -23,6 +23,7 @@ import (
 	"github.com/biganashvili/toggler/internal/snapshot"
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/biganashvili/toggler/internal/webhook"
+	"github.com/biganashvili/toggler/web"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -222,6 +223,10 @@ func newRoutes(logger *slog.Logger) *routes {
 	})
 	rt.mux.HandleFunc("/api/v1/", afterStartup(func(h *handlers) http.Handler { return h.api }))
 	rt.mux.HandleFunc("/sdk/v1/", afterStartup(func(h *handlers) http.Handler { return h.sdk }))
+	// The admin UI is static files, so it is served before startup finishes.
+	// A new top-level route must also join web's serverRoutes, or a mistyped
+	// path under it gets the UI page instead of a 404.
+	rt.mux.Handle("/", web.Handler(web.Built()))
 	return rt
 }
 

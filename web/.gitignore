@@ -1,0 +1,6 @@
+node_modules/
+# The Vite build is embedded by web.go; only the placeholder is committed.
+dist/*
+!dist/.gitkeep
+# Generated from api/openapi.yaml by `npm run gen`.
+src/api/schema.ts
