@@ -94,9 +94,15 @@ type Service struct {
 // approval (PLAN A5, A8); it must not block.
 type EmergencyFunc func(Emergency)
 
+// Emergency events (SPEC §6).
+const (
+	EventEmergencyOverride  = "flag.emergency_override"
+	EventProtectionDisabled = "environment.protection_disabled"
+)
+
 // Emergency is the emergency webhook's payload (SPEC §6).
 type Emergency struct {
-	Event       string          `json:"event"` // flag.emergency_override or environment.protection_disabled
+	Event       string          `json:"event"` // one of the Event constants
 	Project     string          `json:"project"`
 	Environment string          `json:"environment"`
 	Flag        string          `json:"flag,omitempty"`
@@ -302,4 +308,14 @@ func nameOr(name, key string) string {
 func isUniqueViolation(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23505"
+}
+
+// requiredReason trims the reason an admin gives for bypassing approval
+// (PLAN A5, A8); purpose says what it is required for.
+func requiredReason(reason, purpose string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "", apperr.Invalid("reason", "is required "+purpose)
+	}
+	return reason, nil
 }

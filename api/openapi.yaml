@@ -788,11 +788,7 @@ paths:
         "400":
           $ref: "#/components/responses/Problem"
         "403":
-          description: An emergency override by someone who isn't an admin.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
+          $ref: "#/components/responses/Problem"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -1524,12 +1520,15 @@ components:
           description: The revision the caller last saw.
         comment:
           type: string
-          description: Why; shown on the change request in a protected environment.
+          description: >
+            Why; shown on the change request in a protected environment.
+            Refused (422) with emergency=true, which takes reason.
         reason:
           type: string
           description: >
-            Required with emergency=true: why approval is bypassed. Goes in
-            the audit log and the emergency webhook.
+            Required with emergency=true, and refused (422) without it: why
+            approval is bypassed. Goes in the audit log and the emergency
+            webhook.
 
     Person:
       type: object

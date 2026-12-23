@@ -143,6 +143,10 @@ func (h *Handler) setValue(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	if emergency && currentUser(r).Role != auth.RoleAdmin {
+		h.fail(w, r, apperr.Forbidden("only admins can override in an emergency (SPEC §5)"))
+		return
+	}
 	var in struct {
 		Value            json.RawMessage `json:"value"`
 		ExpectedRevision *int64          `json:"expected_revision"`
@@ -156,7 +160,15 @@ func (h *Handler) setValue(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, apperr.Invalid("expected_revision", "is required: send the revision you last saw"))
 		return
 	}
-	if emergency {
+	// Each mode has its own why; one sent to the other mode would be lost.
+	switch {
+	case emergency && in.Comment != "":
+		h.fail(w, r, apperr.Invalid("comment", "is for change requests; an emergency override takes reason"))
+		return
+	case !emergency && in.Reason != "":
+		h.fail(w, r, apperr.Invalid("reason", "is only for an emergency override (emergency=true)"))
+		return
+	case emergency:
 		h.overrideValue(w, r, in.Value, *in.ExpectedRevision, in.Reason)
 		return
 	}
@@ -173,12 +185,9 @@ func (h *Handler) setValue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, change.Applied)
 }
 
-// overrideValue is the emergency override: admin only (SPEC §5).
+// overrideValue is the emergency override; setValue has checked the caller
+// is an admin.
 func (h *Handler) overrideValue(w http.ResponseWriter, r *http.Request, value json.RawMessage, expectedRevision int64, reason string) {
-	if currentUser(r).Role != auth.RoleAdmin {
-		h.fail(w, r, apperr.Forbidden("only admins can override in an emergency"))
-		return
-	}
 	v, err := h.flags.OverrideValue(r.Context(), actor(r), r.PathValue("project"), r.PathValue("flag"), r.PathValue("env"),
 		value, expectedRevision, reason)
 	if err != nil {

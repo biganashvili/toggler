@@ -166,7 +166,6 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 	if e.RequiredApprovals != nil && *e.RequiredApprovals < 1 {
 		return Environment{}, apperr.Invalid("required_approvals", "must be at least 1")
 	}
-	reason := strings.TrimSpace(e.Reason)
 	var (
 		edited      Environment
 		unprotected bool
@@ -206,7 +205,7 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 			}
 			edited.SortOrder = *e.Position
 		}
-		if unprotected, err = s.protect(ctx, tx, by, projectID, &edited, e, reason); err != nil {
+		if unprotected, err = s.protect(ctx, tx, by, projectID, &edited, e); err != nil {
 			return err
 		}
 		if !renamed && !moved {
@@ -224,8 +223,8 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 	}
 	if unprotected {
 		s.emergency(Emergency{
-			Event: "environment.protection_disabled", Project: projectKey, Environment: envKey,
-			Actor: by.Display, Reason: reason, At: time.Now().UTC(),
+			Event: EventProtectionDisabled, Project: projectKey, Environment: envKey,
+			Actor: by.Display, Reason: strings.TrimSpace(e.Reason), At: time.Now().UTC(),
 		})
 	}
 	return edited, nil
@@ -285,7 +284,7 @@ func (s *Service) ArchiveProject(ctx context.Context, by audit.Actor, key string
 // protection off. That bypasses approval, so it needs a reason and is
 // audited as an emergency (PLAN A8); pending requests stay open.
 func (s *Service) protect(ctx context.Context, tx pgx.Tx, by audit.Actor, projectID uuid.UUID, env *Environment,
-	e EnvironmentEdit, reason string) (unprotected bool, err error) {
+	e EnvironmentEdit) (unprotected bool, err error) {
 	before := *env
 	if e.Protected != nil {
 		env.Protected = *e.Protected
@@ -297,10 +296,11 @@ func (s *Service) protect(ctx context.Context, tx pgx.Tx, by audit.Actor, projec
 		return false, nil
 	}
 	unprotected = before.Protected && !env.Protected
-	if !unprotected {
-		reason = "" // only turning protection off is an emergency
-	} else if reason == "" {
-		return false, apperr.Invalid("reason", "is required to turn protection off")
+	reason := "" // only turning protection off is an emergency
+	if unprotected {
+		if reason, err = requiredReason(e.Reason, "to turn protection off"); err != nil {
+			return false, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE environments SET protected = $2, required_approvals = $3 WHERE id = $1`,
 		env.ID, env.Protected, env.RequiredApprovals); err != nil {

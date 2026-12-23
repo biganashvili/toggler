@@ -30,7 +30,10 @@ type Sender struct {
 // New returns a Sender to url, signing with secret. url may be empty.
 func New(url, secret string, logger *slog.Logger) *Sender {
 	return &Sender{
-		url: url, secret: secret, logger: logger, client: &http.Client{},
+		url: url, secret: secret, logger: logger,
+		// A redirect would be followed as a GET without the body: the
+		// receiver must answer the POST itself.
+		client:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		timeout: 5 * time.Second,
 		backoff: []time.Duration{1 * time.Second, 2 * time.Second},
 	}
@@ -44,7 +47,7 @@ func (s *Sender) Send(event any) {
 	}
 	body, err := json.Marshal(event)
 	if err != nil {
-		s.logger.Error("webhook delivery failed", "err", err)
+		s.logger.Error("webhook delivery failed", "url", s.url, "err", err)
 		return
 	}
 	s.inFlight.Add(1)
@@ -56,7 +59,8 @@ func (s *Sender) Send(event any) {
 	}()
 }
 
-// Wait waits until every delivery in flight has finished, or ctx ends.
+// Wait waits until every delivery in flight has finished, or ctx ends;
+// then deliveries still going are abandoned, which it logs.
 func (s *Sender) Wait(ctx context.Context) {
 	done := make(chan struct{})
 	go func() {
@@ -66,6 +70,7 @@ func (s *Sender) Wait(ctx context.Context) {
 	select {
 	case <-done:
 	case <-ctx.Done():
+		s.logger.Error("webhook deliveries abandoned at shutdown", "url", s.url)
 	}
 }
 

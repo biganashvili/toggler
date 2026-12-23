@@ -69,6 +69,36 @@ func nextDelivery(t *testing.T, got <-chan delivery, within time.Duration) map[s
 	}
 }
 
+// emergencyAudit returns whether the latest audit event with action is an
+// emergency, and its reason.
+func emergencyAudit(t *testing.T, env servertest.Env, action string) (bool, *string) {
+	t.Helper()
+	var emergency bool
+	var reason *string
+	if err := servertest.Connect(t, env["DATABASE_URL"]).QueryRow(context.Background(),
+		`SELECT emergency, reason FROM audit_events WHERE action = $1 ORDER BY created_at DESC LIMIT 1`,
+		action).Scan(&emergency, &reason); err != nil {
+		t.Fatal(err)
+	}
+	return emergency, reason
+}
+
+// noMoreDeliveries fails the test if the receiver gets another POST within
+// wait.
+func noMoreDeliveries(t *testing.T, got <-chan delivery, wait time.Duration, why string) {
+	t.Helper()
+	select {
+	case d := <-got:
+		t.Errorf("%s: %s", why, d.Body)
+	case <-time.After(wait):
+	}
+}
+
+func setValueWith(t *testing.T, srv *servertest.Server, c *http.Cookie, body map[string]any) response {
+	t.Helper()
+	return call(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/prod", body, c)
+}
+
 func override(t *testing.T, srv *servertest.Server, c *http.Cookie, body map[string]any) response {
 	t.Helper()
 	return call(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/prod?emergency=true", body, c)
@@ -81,6 +111,10 @@ func TestAnAdminCanOverrideAProtectedValueAtOnceWithAReason(t *testing.T) {
 	pending := requestChange(t, srv, member, true, 1)
 
 	wantProblem(t, override(t, srv, member, map[string]any{"value": true, "expected_revision": 1, "reason": "incident #123"}), http.StatusForbidden)
+	wantProblem(t, override(t, srv, member, map[string]any{"value": true}), http.StatusForbidden) // whatever else is wrong
+	// A reason without emergency=true, or a comment with it, would be lost.
+	wantProblem(t, setValueWith(t, srv, admin, map[string]any{"value": true, "expected_revision": 1, "reason": "incident #123"}), http.StatusUnprocessableEntity)
+	wantProblem(t, override(t, srv, admin, map[string]any{"value": true, "expected_revision": 1, "reason": "incident #123", "comment": "x"}), http.StatusUnprocessableEntity)
 	wantProblem(t, override(t, srv, admin, map[string]any{"value": true, "expected_revision": 1}), http.StatusUnprocessableEntity)
 	wantProblem(t, override(t, srv, admin, map[string]any{"value": true, "expected_revision": 1, "reason": "  "}), http.StatusUnprocessableEntity)
 	wantProblem(t, override(t, srv, admin, map[string]any{"value": true, "expected_revision": 7, "reason": "incident #123"}), http.StatusConflict)
@@ -99,18 +133,15 @@ func TestAnAdminCanOverrideAProtectedValueAtOnceWithAReason(t *testing.T) {
 		t.Errorf("the pending request = %s, want stale", got.Raw)
 	}
 
-	var emergency bool
-	var reason *string
-	if err := servertest.Connect(t, env["DATABASE_URL"]).QueryRow(context.Background(),
-		`SELECT emergency, reason FROM audit_events WHERE action = 'flag.value.updated'`).Scan(&emergency, &reason); err != nil {
-		t.Fatal(err)
-	}
-	if !emergency || reason == nil || *reason != "incident #123" {
+	if emergency, reason := emergencyAudit(t, env, "flag.value.updated"); !emergency || reason == nil || *reason != "incident #123" {
 		t.Errorf("audit emergency %v reason %v, want true and the reason", emergency, reason)
 	}
 
 	body := nextDelivery(t, hooks, 5*time.Second)
 	at, _ := time.Parse(time.RFC3339Nano, body["at"].(string))
+	if s := body["at"].(string); s[len(s)-1] != 'Z' {
+		t.Errorf("webhook at %q, want UTC", s)
+	}
 	delete(body, "at")
 	want := map[string]any{
 		"event": "flag.emergency_override", "project": "shop", "environment": "prod", "flag": "new-checkout",
@@ -152,11 +183,7 @@ func TestAFailingWebhookIsRetriedTwiceWithBackoff(t *testing.T) {
 	if gap := times[2].Sub(times[1]); gap < 1900*time.Millisecond {
 		t.Errorf("third try %v after the second, want about 2s", gap)
 	}
-	select {
-	case d := <-hooks:
-		t.Errorf("a fourth try after a success: %s", d.Body)
-	case <-time.After(1500 * time.Millisecond):
-	}
+	noMoreDeliveries(t, hooks, 1500*time.Millisecond, "a fourth try after a success")
 }
 
 func TestAnUnreachableWebhookNeverBlocksTheOverride(t *testing.T) {
@@ -200,14 +227,7 @@ func TestTurningProtectionOffNeedsAReasonIsAnEmergencyAndLeavesRequestsOpen(t *t
 	if !reflect.DeepEqual(body, want) {
 		t.Errorf("webhook body %v, want %v", body, want)
 	}
-	var emergency bool
-	var reason *string
-	if err := servertest.Connect(t, env["DATABASE_URL"]).QueryRow(context.Background(),
-		`SELECT emergency, reason FROM audit_events WHERE action = 'environment.protection_changed'
-		  ORDER BY created_at DESC LIMIT 1`).Scan(&emergency, &reason); err != nil {
-		t.Fatal(err)
-	}
-	if !emergency || reason == nil || *reason != "approvers on leave" {
+	if emergency, reason := emergencyAudit(t, env, "environment.protection_changed"); !emergency || reason == nil || *reason != "approvers on leave" {
 		t.Errorf("audit emergency %v reason %v, want true and the reason", emergency, reason)
 	}
 
@@ -233,9 +253,5 @@ func TestTurningProtectionOffNeedsAReasonIsAnEmergencyAndLeavesRequestsOpen(t *t
 	if emergencies != 1 {
 		t.Errorf("%d emergency audit events, want only turning protection off", emergencies)
 	}
-	select {
-	case d := <-hooks:
-		t.Errorf("a webhook for turning protection on: %s", d.Body)
-	case <-time.After(500 * time.Millisecond):
-	}
+	noMoreDeliveries(t, hooks, 500*time.Millisecond, "a webhook for turning protection on")
 }

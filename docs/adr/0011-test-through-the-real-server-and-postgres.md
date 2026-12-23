@@ -10,4 +10,5 @@ A flag service's risky behaviour lives where the pieces meet: transactions, advi
 - **Speed:** each test starts a process, about 0.1–0.5s. The suite stays fast because the server starts quickly.
 - **Faults:** to test recovery from faults outside the server, such as a lost notification or a dropped connection, tests may also act on Postgres directly. For example, they change data without notifying, or end the server's listening connection. They still observe the result only through the server.
 - **Races:** races inside a single process, such as concurrent snapshot reloads, can't be triggered reliably from outside. They are handled by design and covered by review, not by tests.
+- **Timing a unit seam can show faster:** behaviour that only shows over real time, such as the emergency webhook's 5-second timeout, is also tested at the package that owns it (`internal/webhook`), with the time injected. The e2e tests still cover delivery as a receiver sees it.
 - **Proving tests can fail:** a test that can't fail is worthless. Its value is checked by breaking the behaviour it covers on purpose, for example removing the migration lock.

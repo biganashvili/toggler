@@ -79,3 +79,45 @@ func TestWithoutAURLNothingIsSent(t *testing.T) {
 	s.Send(map[string]any{"event": "test"}) // must not panic or try
 	s.Wait(context.Background())
 }
+
+func TestARedirectIsAFailedTry(t *testing.T) {
+	var tries, followed atomic.Int32
+	rcv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/moved" {
+			followed.Add(1)
+			return
+		}
+		tries.Add(1)
+		http.Redirect(w, r, "/moved", http.StatusFound)
+	}))
+	defer rcv.Close()
+	s, log := fast(rcv.URL)
+
+	s.Send(map[string]any{"event": "test"})
+	s.Wait(context.Background())
+
+	if n, f := tries.Load(), followed.Load(); n != 3 || f != 0 {
+		t.Errorf("tried %d times and followed %d redirects, want 3 and 0", n, f)
+	}
+	if !strings.Contains(log.String(), "webhook delivery failed") {
+		t.Errorf("log %q, want the failure logged", log.String())
+	}
+}
+
+func TestWaitLogsDeliveriesItAbandons(t *testing.T) {
+	release := make(chan struct{})
+	rcv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer rcv.Close()
+	defer close(release)
+	s, log := fast(rcv.URL)
+	s.timeout = time.Minute
+
+	s.Send(map[string]any{"event": "test"})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	s.Wait(ctx)
+
+	if !strings.Contains(log.String(), "webhook deliveries abandoned at shutdown") {
+		t.Errorf("log %q, want the abandoned delivery logged", log.String())
+	}
+}

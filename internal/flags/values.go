@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/biganashvili/toggler/internal/apperr"
@@ -99,15 +98,15 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 // commit, reported to the emergency webhook.
 func (s *Service) OverrideValue(ctx context.Context, by audit.Actor, projectKey, flagKey, envKey string,
 	raw json.RawMessage, expectedRevision int64, reason string) (Value, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return Value{}, apperr.Invalid("reason", "is required for an emergency override")
+	reason, err := requiredReason(reason, "for an emergency override")
+	if err != nil {
+		return Value{}, err
 	}
 	var (
 		row valueRow
 		v   Value
 	)
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var value json.RawMessage
 		var err error
 		if row, value, err = s.lockForChange(ctx, tx, projectKey, flagKey, envKey, raw, expectedRevision); err != nil {
@@ -121,8 +120,8 @@ func (s *Service) OverrideValue(ctx context.Context, by audit.Actor, projectKey,
 	}
 	s.changed(ctx, []uuid.UUID{row.envID})
 	s.emergency(Emergency{
-		Event: "flag.emergency_override", Project: projectKey, Environment: envKey, Flag: flagKey,
-		Before: row.v.Value, After: v.Value, Actor: by.Display, Reason: reason, At: v.UpdatedAt,
+		Event: EventEmergencyOverride, Project: projectKey, Environment: envKey, Flag: flagKey,
+		Before: row.v.Value, After: v.Value, Actor: by.Display, Reason: reason, At: v.UpdatedAt.UTC(),
 	})
 	return v, nil
 }
