@@ -101,8 +101,8 @@ func (s *Service) requestValue(ctx context.Context, tx pgx.Tx, by audit.Actor, r
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO change_requests (id, kind, flag_id, environment_id, requested_by_user_id, comment,
 		                              base_revision, base_value, proposed_value, expires_at)
-		 VALUES ($1, $10, $2, $3, $4, $5, $6, $7, $8, now() + $9::interval)`,
-		id, row.flagID, row.envID, by.UserID, comment, row.v.Revision, row.v.Value, value, changeRequestTTL, KindSetValue); err != nil {
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + $10::interval)`,
+		id, KindSetValue, row.flagID, row.envID, by.UserID, comment, row.v.Revision, row.v.Value, value, changeRequestTTL); err != nil {
 		return ChangeRequest{}, err
 	}
 	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
@@ -115,11 +115,11 @@ func (s *Service) requestValue(ctx context.Context, tx pgx.Tx, by audit.Actor, r
 	return s.readRequest(ctx, tx, id)
 }
 
-// requestArchive records a pending request to archive (or, with archive
-// false, restore) a locked flag, in a project with a protected environment.
-func (s *Service) requestArchive(ctx context.Context, tx pgx.Tx, by audit.Actor, ref flagRef, archive bool, comment string) (ChangeRequest, error) {
+// requestArchive records a pending request to archive or restore a locked
+// flag, in a project with a protected environment.
+func (s *Service) requestArchive(ctx context.Context, tx pgx.Tx, by audit.Actor, ref flagRef, c archiveChange, comment string) (ChangeRequest, error) {
 	id := uuid.Must(uuid.NewV7())
-	base, proposed := archivedState{ref.archived}, archivedState{archive}
+	base, proposed := archivedState{ref.archived}, archivedState{c.archive}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO change_requests (id, kind, flag_id, requested_by_user_id, comment,
 		                              base_value, proposed_value, expires_at)
@@ -198,9 +198,11 @@ func (s *Service) Approve(ctx context.Context, by audit.Actor, id uuid.UUID, com
 		envIDs []uuid.UUID
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Every change locks what it changes before any change request,
-		// so this finds the request's target without locking the request
-		// first; review then locks the request and checks it is pending.
+		// Every change locks what it changes before any change request:
+		// the flag row (FOR UPDATE to archive or restore, FOR SHARE with
+		// the value row FOR UPDATE to set a value), then requests. So this
+		// finds the request's target without locking the request first;
+		// review then locks the request and checks it is pending.
 		read, err := s.readRequest(ctx, tx, id)
 		if err != nil {
 			return err
@@ -262,44 +264,49 @@ type lockedTarget struct {
 	apply    func() ([]uuid.UUID, error)
 }
 
-// lockTarget locks what cr changes: the value for set_value, the flag for
-// archive.
+// lockTarget locks what cr changes: the flag for archive, the value for
+// set_value.
 func (s *Service) lockTarget(ctx context.Context, tx pgx.Tx, by audit.Actor, cr ChangeRequest) (lockedTarget, error) {
-	// A request whose project was archived was marked stale then; its
-	// target can no longer be found.
-	gone := apperr.Conflict("this change request is %s, not pending", StatusStale)
 	if cr.Kind == KindArchive {
-		ref, err := s.findFlag(ctx, tx, cr.Project, cr.Flag, true)
-		if errors.Is(err, apperr.ErrNotFound) {
-			return lockedTarget{}, gone
-		}
-		if err != nil {
-			return lockedTarget{}, err
-		}
-		var base, proposed archivedState
-		if err := json.Unmarshal(cr.BaseValue, &base); err != nil {
-			return lockedTarget{}, err
-		}
-		if err := json.Unmarshal(cr.ProposedValue, &proposed); err != nil {
-			return lockedTarget{}, err
-		}
-		t := lockedTarget{apply: func() ([]uuid.UUID, error) {
-			c := restoring
-			if proposed.Archived {
-				c = archiving
-			}
-			_, envIDs, err := s.applyArchived(ctx, tx, by, ref, c, cr.ID)
-			return envIDs, err
-		}}
-		if ref.archived != base.Archived {
-			t.outdated = "the flag was archived or restored"
-		}
-		return t, nil
+		return s.lockArchiveTarget(ctx, tx, by, cr)
 	}
+	return s.lockValueTarget(ctx, tx, by, cr)
+}
+
+// errTargetGone is approving a request whose project was archived, which
+// marked it stale; its target can no longer be found.
+var errTargetGone = apperr.Conflict("this change request is %s, not pending", StatusStale)
+
+func (s *Service) lockArchiveTarget(ctx context.Context, tx pgx.Tx, by audit.Actor, cr ChangeRequest) (lockedTarget, error) {
+	ref, err := s.findFlag(ctx, tx, cr.Project, cr.Flag, true)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return lockedTarget{}, errTargetGone
+	}
+	if err != nil {
+		return lockedTarget{}, err
+	}
+	var base, proposed archivedState
+	if err := json.Unmarshal(cr.BaseValue, &base); err != nil {
+		return lockedTarget{}, err
+	}
+	if err := json.Unmarshal(cr.ProposedValue, &proposed); err != nil {
+		return lockedTarget{}, err
+	}
+	t := lockedTarget{apply: func() ([]uuid.UUID, error) {
+		_, envIDs, err := s.applyArchived(ctx, tx, by, ref, archiveChangeTo(proposed.Archived), cr.ID)
+		return envIDs, err
+	}}
+	if ref.archived != base.Archived {
+		t.outdated = "the flag was archived or restored"
+	}
+	return t, nil
+}
+
+func (s *Service) lockValueTarget(ctx context.Context, tx pgx.Tx, by audit.Actor, cr ChangeRequest) (lockedTarget, error) {
 	row, err := s.lockValue(ctx, tx, `f.id = (SELECT flag_id FROM change_requests WHERE id = $2)
 		AND e.id = (SELECT environment_id FROM change_requests WHERE id = $2)`, cr.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return lockedTarget{}, gone
+		return lockedTarget{}, errTargetGone
 	}
 	if err != nil {
 		return lockedTarget{}, err

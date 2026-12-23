@@ -285,12 +285,13 @@ func TestTwoAdminsDemotingEachOtherAtOnceLeaveOneAdmin(t *testing.T) {
 	otherID, other := newUser(t, srv, admin, "eve@example.com", "admin")
 
 	for round := range 30 {
-		results := make(chan response, 2)
-		go func() { results <- editUser(t, srv, admin, otherID, map[string]any{"role": "member"}) }()
-		go func() { results <- editUser(t, srv, other, adminID, map[string]any{"role": "member"}) }()
+		demotions := []<-chan response{
+			goCall(t, srv.URL, "PATCH", "/api/v1/users/"+otherID, map[string]any{"role": "member"}, admin),
+			goCall(t, srv.URL, "PATCH", "/api/v1/users/"+adminID, map[string]any{"role": "member"}, other),
+		}
 		statuses := map[int]int{}
-		for range 2 {
-			statuses[(<-results).Status]++
+		for _, d := range demotions {
+			statuses[(<-d).Status]++
 		}
 		// Whichever went first wins. The other is refused: 409 if both got
 		// past sign-in (the last-admin guard), 403 if its sender was already

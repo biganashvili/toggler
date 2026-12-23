@@ -202,8 +202,7 @@ func TestAValueChangeRacingAnArchiveWaitsAndIsRefused(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE flags SET archived_at = now() WHERE key = 'new-checkout'`); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan response)
-	go func() { done <- setValue(t, srv, c, "new-checkout", "prod", true, 1) }()
+	done := goCall(t, srv.URL, "PUT", "/api/v1/projects/shop/flags/new-checkout/values/prod", map[string]any{"value": true, "expected_revision": 1}, c)
 	select {
 	case r := <-done:
 		t.Fatalf("the value change finished (%d) while an archive held the flag", r.Status)

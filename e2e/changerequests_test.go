@@ -108,9 +108,17 @@ func TestAValueChangeOnAProtectedEnvironmentBecomesAPendingRequest(t *testing.T)
 	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/change-requests/00000000-0000-0000-0000-000000000000", nil, member), http.StatusNotFound)
 }
 
+// crAction POSTs action (approve, reject or cancel) on change request cr
+// as c.
 func crAction(t *testing.T, srv *servertest.Server, c *http.Cookie, cr response, action string) response {
 	t.Helper()
 	return call(t, srv.URL, "POST", "/api/v1/change-requests/"+cr.Body["id"].(string)+"/"+action, nil, c)
+}
+
+// goApprove approves cr as c on a goroutine of its own (see goCall).
+func goApprove(t *testing.T, srv *servertest.Server, c *http.Cookie, cr response) <-chan response {
+	t.Helper()
+	return goCall(t, srv.URL, "POST", "/api/v1/change-requests/"+cr.Body["id"].(string)+"/approve", nil, c)
 }
 
 func TestTheRequesterCannotApproveOrRejectTheirOwnRequest(t *testing.T) {
@@ -284,13 +292,13 @@ func TestConcurrentApprovalsOfRequestsForOneValueApplyExactlyOne(t *testing.T) {
 		crs = append(crs, requestChange(t, srv, member, true, 1))
 	}
 
-	results := make(chan int, len(crs))
+	var approvals []<-chan response
 	for _, cr := range crs {
-		go func() { results <- crAction(t, srv, admin, cr, "approve").Status }()
+		approvals = append(approvals, goApprove(t, srv, admin, cr))
 	}
 	statuses := map[int]int{}
-	for range crs {
-		statuses[<-results]++
+	for _, a := range approvals {
+		statuses[(<-a).Status]++
 	}
 	if statuses[http.StatusOK] != 1 || statuses[http.StatusConflict] != len(crs)-1 {
 		t.Fatalf("statuses %v, want one 200 and the rest 409 (stale), never a failure", statuses)
@@ -317,7 +325,7 @@ func TestAnExpiredRequestCannotBeApproved(t *testing.T) {
 func TestArchivingAProjectMakesItsPendingRequestsStale(t *testing.T) {
 	srv, admin, member, _ := protectedShop(t, servertest.DefaultEnv(t), 1)
 	value := requestChange(t, srv, member, true, 1)
-	archive := requestArchive(t, srv, member, "archive")
+	archive := requestArchiveOrRestore(t, srv, member, "archive")
 
 	wantStatus(t, call(t, srv.URL, "POST", "/api/v1/projects/shop/archive", nil, admin), http.StatusNoContent)
 
@@ -364,9 +372,10 @@ func TestEveryReviewAndStatusChangeIsAudited(t *testing.T) {
 	}
 }
 
-// requestArchive POSTs action (archive or restore) on new-checkout as c
-// with a comment and returns the 202 change request.
-func requestArchive(t *testing.T, srv *servertest.Server, c *http.Cookie, action string) response {
+// requestArchiveOrRestore POSTs action (archive or restore) on
+// new-checkout as c with a comment and returns the 202 change request, of
+// kind archive either way.
+func requestArchiveOrRestore(t *testing.T, srv *servertest.Server, c *http.Cookie, action string) response {
 	t.Helper()
 	r := call(t, srv.URL, "POST", "/api/v1/projects/shop/flags/new-checkout/"+action,
 		map[string]any{"comment": "cleanup"}, c)
@@ -380,7 +389,7 @@ func TestArchivingInAProjectWithAProtectedEnvironmentNeedsTheHighestApprovals(t 
 	protect(t, srv, admin, "staging", 3)
 	mustCreate(t, srv, admin, "/api/v1/projects/shop/environments", map[string]any{"key": "dev"})
 
-	r := requestArchive(t, srv, member, "archive")
+	r := requestArchiveOrRestore(t, srv, member, "archive")
 	want := map[string]any{
 		"kind": "archive", "status": "pending", "project": "shop", "flag": "new-checkout", "environment": nil,
 		"base_revision": nil, "base_value": map[string]any{"archived": false}, "proposed_value": map[string]any{"archived": true},
@@ -407,7 +416,7 @@ func TestApprovingAnArchiveRequestArchivesAndARestoreRequestRestores(t *testing.
 	env := servertest.DefaultEnv(t)
 	srv, admin, member, key := protectedShop(t, env, 1)
 	pendingValue := requestChange(t, srv, member, true, 1)
-	archive := requestArchive(t, srv, member, "archive")
+	archive := requestArchiveOrRestore(t, srv, member, "archive")
 	version := snapshotVersion(t, srv, key)
 	conn := listen(t, env["DATABASE_URL"])
 
@@ -438,7 +447,7 @@ func TestApprovingAnArchiveRequestArchivesAndARestoreRequestRestores(t *testing.
 		t.Errorf("audit change_request.applied = %+v, want requester and approver", rows)
 	}
 
-	restore := requestArchive(t, srv, member, "restore")
+	restore := requestArchiveOrRestore(t, srv, member, "restore")
 	if restore.Body["proposed_value"].(map[string]any)["archived"] != false {
 		t.Errorf("restore request proposes %v, want archived false", restore.Body["proposed_value"])
 	}
@@ -451,8 +460,8 @@ func TestApprovingAnArchiveRequestArchivesAndARestoreRequestRestores(t *testing.
 func TestTheFinalApprovalOfAnArchiveRechecksTheArchivedState(t *testing.T) {
 	srv, admin, member, key := protectedShop(t, servertest.DefaultEnv(t), 1)
 	_, third := newUser(t, srv, admin, "eve@example.com", "member")
-	first := requestArchive(t, srv, member, "archive")
-	second := requestArchive(t, srv, admin, "archive")
+	first := requestArchiveOrRestore(t, srv, member, "archive")
+	second := requestArchiveOrRestore(t, srv, admin, "archive")
 
 	wantStatus(t, crAction(t, srv, admin, first, "approve"), http.StatusOK)
 	// Applying the first made the second stale; it can't be approved.
@@ -469,7 +478,7 @@ func TestTheFinalApprovalOfAnArchiveRechecksTheArchivedState(t *testing.T) {
 func TestTheArchivedStateRecheckCatchesAChangeTheRequestMissed(t *testing.T) {
 	env := servertest.DefaultEnv(t)
 	srv, admin, member, _ := protectedShop(t, env, 1)
-	cr := requestArchive(t, srv, member, "archive")
+	cr := requestArchiveOrRestore(t, srv, member, "archive")
 	// A fault: the flag is archived without the request being marked
 	// stale, which the final approval must catch. Nothing in the API can
 	// do this, so it is injected in the database.
@@ -485,43 +494,46 @@ func TestTheArchivedStateRecheckCatchesAChangeTheRequestMissed(t *testing.T) {
 }
 
 func TestCreatingAndDeletingFlagsNeedNoApproval(t *testing.T) {
-	srv, admin, member, key := protectedShop(t, servertest.DefaultEnv(t), 1)
+	env := servertest.DefaultEnv(t)
+	srv, admin, member, key := protectedShop(t, env, 1)
 
 	mustCreate(t, srv, member, "/api/v1/projects/shop/flags", map[string]any{"key": "banner", "type": "string", "value": "Sale"})
 	if got := servedFlags(t, srv, key)["banner"].Value; got != "Sale" {
 		t.Errorf("a flag created in a protected project serves %v, want Sale at once", got)
 	}
-	cr := requestArchive(t, srv, member, "archive")
+	cr := requestArchiveOrRestore(t, srv, member, "archive")
 	wantStatus(t, crAction(t, srv, admin, cr, "approve"), http.StatusOK)
+	requestArchiveOrRestore(t, srv, member, "restore")
 	wantStatus(t, call(t, srv.URL, "DELETE", "/api/v1/projects/shop/flags/new-checkout", nil, member), http.StatusNoContent)
+	// The pending restore went with the flag, ended on the record.
+	if rows := auditRows(t, env["DATABASE_URL"], "change_request.stale"); len(rows) != 1 || rows[0].ActorDisplay != "dana@example.com" {
+		t.Errorf("change_request.stale = %+v, want the pending restore, ended by the deleter", rows)
+	}
 }
 
 func TestConcurrentArchiveAndValueApprovalsNeverFail(t *testing.T) {
 	srv, admin, member, _ := protectedShop(t, servertest.DefaultEnv(t), 1)
 	var archives, values []response
 	for range 4 {
-		archives = append(archives, requestArchive(t, srv, member, "archive"))
+		archives = append(archives, requestArchiveOrRestore(t, srv, member, "archive"))
 		values = append(values, requestChange(t, srv, member, true, 1))
 	}
 
-	type result struct {
-		archive bool
-		status  int
-	}
-	results := make(chan result, 8)
+	approvals := map[bool][]<-chan response{} // by whether it is an archive
 	for i := range 4 {
-		go func() { results <- result{true, crAction(t, srv, admin, archives[i], "approve").Status} }()
-		go func() { results <- result{false, crAction(t, srv, admin, values[i], "approve").Status} }()
+		approvals[true] = append(approvals[true], goApprove(t, srv, admin, archives[i]))
+		approvals[false] = append(approvals[false], goApprove(t, srv, admin, values[i]))
 	}
 	applied := map[bool]int{}
-	for range 8 {
-		r := <-results
-		switch r.status {
-		case http.StatusOK:
-			applied[r.archive]++
-		case http.StatusConflict:
-		default:
-			t.Errorf("approve answered %d, want 200 or 409 (stale)", r.status)
+	for archive, chs := range approvals {
+		for _, ch := range chs {
+			switch r := <-ch; r.Status {
+			case http.StatusOK:
+				applied[archive]++
+			case http.StatusConflict:
+			default:
+				t.Errorf("approve answered %d, want 200 or 409 (stale)", r.Status)
+			}
 		}
 	}
 	// One archive applies whatever the order; a value applies only if it

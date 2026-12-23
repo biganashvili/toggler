@@ -23,6 +23,14 @@ var (
 	restoring = archiveChange{archive: false, doing: "restoring flag", action: "flag.restored", already: "flag %q is not archived"}
 )
 
+// archiveChangeTo is the change that leaves a flag archived or not.
+func archiveChangeTo(archived bool) archiveChange {
+	if archived {
+		return archiving
+	}
+	return restoring
+}
+
 // FlagChange is what archiving or restoring did: applied it at once, or, in
 // a project with a protected environment, requested it (PLAN A7). Exactly
 // one is set.
@@ -64,7 +72,7 @@ func (s *Service) setArchived(ctx context.Context, by audit.Actor, projectKey, f
 			return err
 		}
 		if protected {
-			cr, err := s.requestArchive(ctx, tx, by, ref, c.archive, comment)
+			cr, err := s.requestArchive(ctx, tx, by, ref, c, comment)
 			change.Requested = &cr
 			return err
 		}
@@ -95,7 +103,7 @@ func (s *Service) applyArchived(ctx context.Context, tx pgx.Tx, by audit.Actor, 
 	}
 	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 		Action: c.action, TargetType: "flag", TargetID: ref.flagID, ProjectID: &ref.projectID,
-		Before: map[string]any{"archived": ref.archived}, After: map[string]any{"archived": c.archive},
+		Before: archivedState{ref.archived}, After: archivedState{c.archive},
 	}); err != nil {
 		return Flag{}, nil, err
 	}
@@ -225,6 +233,11 @@ func (s *Service) DeleteFlag(ctx context.Context, by audit.Actor, projectKey, fl
 		}
 		before, err := readFlag(ctx, tx, ref.flagID)
 		if err != nil {
+			return err
+		}
+		// Deleting removes the flag's change requests with it; a pending
+		// one (a restore) is ended first, so the audit log says how.
+		if err := s.markStale(ctx, tx, by, `cr.flag_id = $3`, ref.flagID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM flags WHERE id = $1`, ref.flagID); err != nil {

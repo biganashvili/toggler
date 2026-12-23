@@ -1566,7 +1566,10 @@ components:
             {"archived": true} to archive or {"archived": false} to restore.
         required_approvals:
           type: integer
-          description: Approvals needed, as the environment now requires.
+          description: >
+            Approvals needed, as now required: by the environment, or for an
+            archive request the most any protected environment of the
+            project requires.
         requested_by:
           $ref: "#/components/schemas/Person"
         reviews:

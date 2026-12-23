@@ -86,17 +86,17 @@ func (h *Handler) deleteFlag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) archiveFlag(w http.ResponseWriter, r *http.Request) {
-	h.changeFlag(w, r, h.flags.Archive)
+	h.setArchived(w, r, h.flags.Archive)
 }
 
 func (h *Handler) restoreFlag(w http.ResponseWriter, r *http.Request) {
-	h.changeFlag(w, r, h.flags.Restore)
+	h.setArchived(w, r, h.flags.Restore)
 }
 
-// changeFlag archives or restores, with an optional {comment} body for the
+// setArchived archives or restores, with an optional {comment} body for the
 // change request a protected project makes of it.
-func (h *Handler) changeFlag(w http.ResponseWriter, r *http.Request,
-	change func(context.Context, audit.Actor, string, string, string) (flags.FlagChange, error)) {
+func (h *Handler) setArchived(w http.ResponseWriter, r *http.Request,
+	change func(ctx context.Context, by audit.Actor, projectKey, flagKey, comment string) (flags.FlagChange, error)) {
 	comment, ok := h.optionalComment(w, r)
 	if !ok {
 		return
