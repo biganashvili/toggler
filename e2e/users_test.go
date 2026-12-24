@@ -123,7 +123,9 @@ func TestMembersManageFlagsButNotUsersOrSDKKeys(t *testing.T) {
 		{"POST", "/api/v1/users", map[string]any{"email": "eve@example.com", "role": "admin"}},
 		{"PATCH", "/api/v1/users/" + adminID, map[string]any{"disabled": true}},
 		{"POST", "/api/v1/users/" + adminID + "/reset-password", nil},
+		{"GET", "/api/v1/projects/shop/environments/prod/sdk-keys", nil},
 		{"POST", "/api/v1/projects/shop/environments/prod/sdk-keys", nil},
+		{"POST", "/api/v1/projects/shop/environments/prod/sdk-keys/" + adminID + "/rotate", nil},
 		{"DELETE", "/api/v1/projects/shop/environments/prod/sdk-keys/" + adminID, nil},
 		{"POST", "/api/v1/projects/blog/archive", nil},
 	} {

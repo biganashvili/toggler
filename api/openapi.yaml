@@ -1171,6 +1171,33 @@ paths:
     parameters:
       - $ref: "#/components/parameters/project"
       - $ref: "#/components/parameters/env"
+    get:
+      tags: [sdk-keys]
+      operationId: listSDKKeys
+      summary: List an environment's SDK keys, newest first (admin only).
+      description: Revoked and expired keys are included. Only each key's prefix is shown.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SDKKey"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
     post:
       tags: [sdk-keys]
       operationId: createSDKKey
@@ -1219,6 +1246,64 @@ paths:
         "403":
           $ref: "#/components/responses/Problem"
         "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/projects/{project}/environments/{env}/sdk-keys/{id}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - $ref: "#/components/parameters/env"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [sdk-keys]
+      operationId: rotateSDKKey
+      summary: Replace an SDK key with a new one, with no downtime (admin only).
+      description: >
+        Issues a new key for the environment. The old key keeps working for
+        expires_in seconds (default 86400, 24 hours), so providers can move to
+        the new key, then gets 401. A key that is already expiring keeps the
+        earlier end. A revoked or expired key can't be rotated (409).
+      security:
+        - session: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expires_in:
+                  type: integer
+                  minimum: 0
+                  maximum: 2592000
+                  default: 86400
+                  description: How many seconds the old key keeps working; 0 ends it at once.
+      responses:
+        "201":
+          description: The new key, and the key it replaces.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotatedSDKKey"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
@@ -2242,6 +2327,43 @@ components:
             current:
               description: The current value, when the conflict is a stale revision.
               $ref: "#/components/schemas/FlagValue"
+
+    SDKKey:
+      type: object
+      required: [id, prefix, created_at, expires_at, revoked_at, status]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        prefix:
+          type: string
+          description: The start of the key, safe to display.
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: When a rotated key stops working; null for a key with no end.
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+        status:
+          type: string
+          enum: [active, expiring, expired, revoked]
+          description: >
+            active works with no end; expiring works until expires_at; expired
+            and revoked get 401.
+
+    RotatedSDKKey:
+      allOf:
+        - $ref: "#/components/schemas/CreatedSDKKey"
+        - type: object
+          required: [replaced]
+          properties:
+            replaced:
+              $ref: "#/components/schemas/SDKKey"
 
     CreatedSDKKey:
       type: object
