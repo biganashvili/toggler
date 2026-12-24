@@ -12,7 +12,8 @@ import (
 // FlagQuery selects one page of a project's flags.
 type FlagQuery struct {
 	paging.Query
-	Archived bool // only archived flags, instead of only the others
+	Archived bool   // only archived flags, instead of only the others
+	Search   string // only flags whose key or name contains it, in any case
 }
 
 // ListFlags returns one page of a project's flags, ordered by key.
@@ -24,10 +25,12 @@ func (s *Service) ListFlags(ctx context.Context, projectKey string, q FlagQuery)
 	rows, err := s.pool.Query(ctx, flagSelect+`
 		  JOIN projects p ON p.id = f.project_id
 		  WHERE p.tenant_id = $5 AND p.key = $1 AND p.archived_at IS NULL AND (f.archived_at IS NOT NULL) = $2 AND f.key > $3
+		    -- strpos, not LIKE, so % and _ in a search match themselves.
+		    AND ($6 = '' OR strpos(lower(f.key), lower($6)) > 0 OR strpos(lower(f.name), lower($6)) > 0)
 		  GROUP BY f.id
 		  ORDER BY f.key
 		  LIMIT $4`,
-		projectKey, q.Archived, after, q.Limit+1, s.tenant.ID)
+		projectKey, q.Archived, after, q.Limit+1, s.tenant.ID, q.Search)
 	if err != nil {
 		return paging.Page[Flag]{}, apperr.Wrap("listing flags", err)
 	}
@@ -45,21 +48,25 @@ func (s *Service) ListFlags(ctx context.Context, projectKey string, q FlagQuery)
 	return paging.Of(items, q.Query, func(f Flag) string { return f.Key }), nil
 }
 
-// flagSelect reads flags with their values by environment key; callers add
+// flagSelect reads flags with their values and revisions by environment key; callers add
 // WHERE, GROUP BY f.id and ordering.
 const flagSelect = `
 	SELECT f.id, f.key, f.name, f.description, f.type, f.created_at, f.archived_at,
-	       coalesce(jsonb_object_agg(e.key, v.value) FILTER (WHERE e.key IS NOT NULL), '{}')
+	       coalesce(jsonb_object_agg(e.key, v.value) FILTER (WHERE e.key IS NOT NULL), '{}'),
+	       coalesce(jsonb_object_agg(e.key, v.revision) FILTER (WHERE e.key IS NOT NULL), '{}')
 	  FROM flags f
 	  LEFT JOIN flag_values v  ON v.flag_id = f.id
 	  LEFT JOIN environments e ON e.id = v.environment_id`
 
 func scanFlag(row pgx.CollectableRow) (Flag, error) {
 	var f Flag
-	var values []byte
-	err := row.Scan(&f.ID, &f.Key, &f.Name, &f.Description, &f.Type, &f.CreatedAt, &f.ArchivedAt, &values)
+	var values, revisions []byte
+	err := row.Scan(&f.ID, &f.Key, &f.Name, &f.Description, &f.Type, &f.CreatedAt, &f.ArchivedAt, &values, &revisions)
 	if err != nil {
 		return Flag{}, err
 	}
-	return f, json.Unmarshal(values, &f.Values)
+	if err := json.Unmarshal(values, &f.Values); err != nil {
+		return Flag{}, err
+	}
+	return f, json.Unmarshal(revisions, &f.Revisions)
 }

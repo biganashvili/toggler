@@ -44,6 +44,7 @@ func (h *Handler) listFlags(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	q.Search = r.URL.Query().Get("search")
 	page, err := h.flags.ListFlags(r.Context(), r.PathValue("project"), q)
 	if err != nil {
 		h.fail(w, r, err)

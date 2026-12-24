@@ -3,6 +3,7 @@ import type { components, paths } from "./schema";
 
 export type User = components["schemas"]["User"];
 export type Problem = components["schemas"]["Problem"];
+export type Flag = components["schemas"]["Flag"];
 
 /**
  * A typed client for the public REST API, generated from api/openapi.yaml.
