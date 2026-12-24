@@ -45,7 +45,7 @@ func (s *Service) ListProjects(ctx context.Context, q paging.Query) (paging.Page
 // GetProject returns a project in use with its environments.
 func (s *Service) GetProject(ctx context.Context, key string) (ProjectDetail, error) {
 	var d ProjectDetail
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := s.readTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		if d.Project, err = s.readProject(ctx, tx, key, false); err != nil {
 			return err

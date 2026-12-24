@@ -56,9 +56,6 @@ func New(ctx context.Context, endpoint, version string) (*Tracing, error) {
 	return &Tracing{provider: tp, shutdown: tp.Shutdown}, nil
 }
 
-// Provider is the tracer provider, for instrumenting other parts.
-func (t *Tracing) Provider() trace.TracerProvider { return t.provider }
-
 // Shutdown sends the spans still buffered.
 func (t *Tracing) Shutdown(ctx context.Context) error { return t.shutdown(ctx) }
 

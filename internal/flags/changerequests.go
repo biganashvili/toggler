@@ -12,6 +12,7 @@ import (
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/paging"
+	"github.com/biganashvili/toggler/internal/pgerr"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -138,7 +139,7 @@ func (s *Service) requestArchive(ctx context.Context, tx pgx.Tx, by audit.Actor,
 // GetChangeRequest returns one change request.
 func (s *Service) GetChangeRequest(ctx context.Context, id uuid.UUID) (ChangeRequest, error) {
 	var cr ChangeRequest
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := s.readTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		cr, err = s.readRequest(ctx, tx, id)
 		return err
@@ -156,7 +157,7 @@ func (s *Service) ListChangeRequests(ctx context.Context, q ChangeRequestQuery) 
 		return paging.Page[ChangeRequest]{}, apperr.BadRequest("status must be one of %v", statuses)
 	}
 	var items []ChangeRequest
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = s.readTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, requestSelect+`
 			  AND ($2::uuid IS NULL OR cr.id < $2)
 			  AND ($3 = '' OR cr.status = $3)
@@ -362,7 +363,7 @@ func (s *Service) review(ctx context.Context, tx pgx.Tx, by audit.Actor, id uuid
 	_, err = tx.Exec(ctx,
 		`INSERT INTO change_request_reviews (change_request_id, user_id, decision, comment) VALUES ($1, $2, $3, $4)`,
 		id, by.UserID, decision, comment)
-	if isUniqueViolation(err) {
+	if pgerr.IsUniqueViolation(err) {
 		return apperr.Conflict("you have already reviewed this change request")
 	}
 	if err != nil || decision != DecisionApprove {

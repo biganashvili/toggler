@@ -102,9 +102,12 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 	go func() { serveErr <- srv.Serve(ln) }()
 	logger.Info("listening", "addr", ln.Addr().String(), "version", buildVersion())
 
-	webhooks := webhook.New(cfg.EmergencyWebhookURL, cfg.EmergencyWebhookSecret, logger, m)
-	usageRecorder := usage.NewRecorder(pool, logger)
-	go startupWithRetry(ctx, cfg, pool, logger, routes, stopStreams, webhooks, usageRecorder, m)
+	s := &server{
+		cfg: cfg, pool: pool, logger: logger, metrics: m, routes: routes, stopStreams: stopStreams,
+		webhooks: webhook.New(cfg.EmergencyWebhookURL, cfg.EmergencyWebhookSecret, logger, m),
+		usage:    usage.NewRecorder(pool, logger),
+	}
+	go s.startWithRetry(ctx)
 
 	code := exitOK
 	select {
@@ -121,12 +124,12 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 		code = exitFailure
 	}
 	// No usage report can arrive any more: write what is buffered.
-	if err := usageRecorder.Flush(shutdownCtx); err != nil {
+	if err := s.usage.Flush(shutdownCtx); err != nil {
 		logger.Error("writing usage at shutdown failed; it is lost", "err", err)
 	}
 	// An emergency already happened; give its webhook the rest of the
 	// shutdown time to get out.
-	webhooks.Wait(shutdownCtx)
+	s.webhooks.Wait(shutdownCtx)
 	if err := tr.Shutdown(shutdownCtx); err != nil {
 		logger.Error("sending the last spans at shutdown failed", "err", err)
 	}
@@ -140,27 +143,36 @@ const (
 	startupRetryMax   = 30 * time.Second
 )
 
-// startupWithRetry runs startup until it succeeds or ctx ends, so a database
+// server is what Run sets up before startup: what startup builds the
+// handlers from, and the parts that outlive any one startup attempt.
+type server struct {
+	cfg         config.Config
+	pool        *pgxpool.Pool
+	logger      *slog.Logger
+	metrics     *metrics.Metrics // nil when METRICS_ENABLED=false
+	routes      *routes
+	stopStreams <-chan struct{} // closed when the HTTP server shuts down
+	webhooks    *webhook.Sender
+	usage       *usage.Recorder
+}
+
+// startWithRetry runs startup until it succeeds or ctx ends, so a database
 // that is down or not yet migrated at boot doesn't stop the process. /api/v1
 // answers 503 until then; "started" is logged when it succeeds.
-func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, rt *routes,
-	stopStreams <-chan struct{}, webhooks *webhook.Sender, usageRecorder *usage.Recorder, m *metrics.Metrics) {
+func (s *server) startWithRetry(ctx context.Context) {
 	delay := startupRetryFirst
 	for {
-		h, err := startup(ctx, cfg, pool, logger, stopStreams, webhooks, usageRecorder, m)
+		h, err := s.startup(ctx)
 		if err == nil {
-			go h.changes.Run(ctx)
-			go usageRecorder.Run(ctx)
-			go usage.Retain(ctx, pool, cfg.UsageRetentionDays, logger)
-			go h.flags.ExpireRequestsEvery(ctx, cfg.ChangeRequestSweep, logger)
-			rt.handlers.Store(h)
-			logger.Info("started")
+			s.runBackground(ctx, h)
+			s.routes.handlers.Store(h)
+			s.logger.Info("started")
 			return
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		logger.Error("startup failed, retrying", "err", err, "retry_in", delay.String())
+		s.logger.Error("startup failed, retrying", "err", err, "retry_in", delay.String())
 		select {
 		case <-ctx.Done():
 			return
@@ -168,6 +180,15 @@ func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool
 		}
 		delay = min(delay*2, startupRetryMax)
 	}
+}
+
+// runBackground starts the work that goes on until ctx ends: following
+// changes, writing usage, deleting old usage and expiring change requests.
+func (s *server) runBackground(ctx context.Context, h *handlers) {
+	go h.changes.Run(ctx)
+	go s.usage.Run(ctx)
+	go usage.Retain(ctx, s.pool, s.cfg.UsageRetentionDays, s.logger)
+	go h.flags.ExpireRequestsEvery(ctx, s.cfg.ChangeRequestSweep, s.logger)
 }
 
 // handlers are the parts of the server that need startup to have finished.
@@ -180,8 +201,8 @@ type handlers struct {
 
 // startup does the work that must finish before the server is fully started,
 // and returns the handlers that depend on it.
-func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger,
-	stopStreams <-chan struct{}, webhooks *webhook.Sender, usageRecorder *usage.Recorder, m *metrics.Metrics) (*handlers, error) {
+func (s *server) startup(ctx context.Context) (*handlers, error) {
+	cfg, pool, logger := s.cfg, s.pool, s.logger
 	if cfg.AutoMigrate {
 		if err := migrate.Run(ctx, pool, logger); err != nil {
 			return nil, err
@@ -193,7 +214,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	if err != nil {
 		return nil, err
 	}
-	store := snapshot.NewStore(pool, m)
+	store := snapshot.NewStore(pool, s.metrics)
 	if err := store.Load(ctx); err != nil {
 		return nil, err
 	}
@@ -216,8 +237,16 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 		}
 	}
 	svc := api.Services{
-		Auth:    auth.NewService(pool, tenant, cfg.SessionTTL, cfg.PasswordLinkTTL, cfg.PublicURL),
-		Flags:   flags.NewService(pool, tenant, envChanged, func(e flags.Emergency) { webhooks.Send(e) }, cfg.UsageRetentionDays, cfg.ChangeRequestTTL, m),
+		Auth: auth.NewService(pool, tenant, auth.Options{
+			SessionTTL: cfg.SessionTTL, PasswordLinkTTL: cfg.PasswordLinkTTL, PublicURL: cfg.PublicURL,
+		}),
+		Flags: flags.NewService(pool, tenant, flags.Options{
+			Changed:            envChanged,
+			Emergency:          func(e flags.Emergency) { s.webhooks.Send(e) },
+			UsageRetentionDays: cfg.UsageRetentionDays,
+			ChangeRequestTTL:   cfg.ChangeRequestTTL,
+			Metrics:            s.metrics,
+		}),
 		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
 		Audit:   audit.NewLog(pool, tenant),
 		// Only /api/v1 gets the license. The SDK handler below must never
@@ -226,8 +255,8 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	}
 	return &handlers{
 		api:     api.New(svc, logger, cfg.SecureCookies()),
-		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, stopStreams, usageRecorder, m),
-		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval, m),
+		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, s.stopStreams, s.usage, s.metrics),
+		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval, s.metrics),
 		flags:   svc.Flags,
 	}, nil
 }
