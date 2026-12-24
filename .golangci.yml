@@ -19,6 +19,10 @@ linters:
       - path: internal/api/session\.go
         linters: [gosec]
         text: "G124:"
+      # The single sign-on attempt cookie follows the same rule.
+      - path: ee/sso/routes\.go
+        linters: [gosec]
+        text: "G124:"
       # The SDK endpoints write snapshot bodies the server built itself, as
       # application/json or text/event-stream, never HTML. The request only
       # picks which snapshot, through its key, so there is no XSS.

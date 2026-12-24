@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -47,7 +48,10 @@ const (
 // The HTTP listener starts before migrations so /healthz answers as long as
 // the process runs, even while a copy waits for another copy's migrations.
 // "started" is logged once migrations are done.
-func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
+//
+// Each of extensions adds a paid feature (/ee) to the API. Only cmd/server
+// names them, so nothing else depends on /ee (ADR-0001).
+func Run(ctx context.Context, getenv func(string) string, stdout *os.File, extensions ...Extension) int {
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		logger := slog.New(slog.NewJSONHandler(stdout, nil))
@@ -106,6 +110,8 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 		cfg: cfg, pool: pool, logger: logger, metrics: m, routes: routes, stopStreams: stopStreams,
 		webhooks: webhook.New(cfg.EmergencyWebhookURL, cfg.EmergencyWebhookSecret, logger, m),
 		usage:    usage.NewRecorder(pool, logger),
+
+		extensions: extensions,
 	}
 	go s.startWithRetry(ctx)
 
@@ -154,6 +160,19 @@ type server struct {
 	stopStreams <-chan struct{} // closed when the HTTP server shuts down
 	webhooks    *webhook.Sender
 	usage       *usage.Recorder
+	extensions  []Extension
+}
+
+// Extension adds one paid feature's routes to the API.
+type Extension func(Deps, *api.Host)
+
+// Deps are the parts of the server an Extension builds on.
+type Deps struct {
+	Pool      *pgxpool.Pool
+	Tenant    tenants.Tenant
+	Auth      *auth.Service
+	PublicURL *url.URL
+	Logger    *slog.Logger
 }
 
 // startWithRetry runs startup until it succeeds or ctx ends, so a database
@@ -253,8 +272,13 @@ func (s *server) startup(ctx context.Context) (*handlers, error) {
 		// get it: a license problem can't affect flag serving (ADR-0009).
 		Licenses: license.NewStore(pool, tenant),
 	}
+	deps := Deps{Pool: pool, Tenant: tenant, Auth: svc.Auth, PublicURL: cfg.PublicURL, Logger: logger}
+	var extend []func(*api.Host)
+	for _, add := range s.extensions {
+		extend = append(extend, func(host *api.Host) { add(deps, host) })
+	}
 	return &handlers{
-		api:     api.New(svc, logger, cfg.SecureCookies()),
+		api:     api.New(svc, logger, cfg.SecureCookies(), extend...),
 		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, s.stopStreams, s.usage, s.metrics),
 		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval, s.metrics),
 		flags:   svc.Flags,

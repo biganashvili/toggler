@@ -19,7 +19,7 @@ With the [quickstart's](/quickstart) Docker Compose setup:
 docker compose exec -T postgres pg_dump -U toggler --format=custom toggler > toggler.dump
 ```
 
-Toggler can keep running during a backup. The dump holds password hashes and your flag values, so store it securely.
+Toggler can keep running during a backup. The dump holds password hashes, your flag values and the single sign-on client secret, so store it securely.
 
 ## Restore
 

@@ -8,6 +8,13 @@ that section as the release notes (docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Single sign-on (paid):** users log in through an OpenID Connect
+  provider that an admin sets under *Single sign-on*. A first login is
+  matched to a user by the email the provider has verified, or creates a
+  member. Needs a license that covers `sso`.
+
 ## [0.1.1] - 2026-12-24
 
 The server is the same as in 0.1.0, whose release didn't finish: its chart

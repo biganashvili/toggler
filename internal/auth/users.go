@@ -172,7 +172,9 @@ func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e 
 }
 
 // ResetPassword removes a user's password, ends their sessions and returns
-// a new link to set one. Any earlier link stops working.
+// a new link to set one. Any earlier link stops working. It also unlinks
+// their accounts at identity providers: a way back in for a user whose
+// account there was replaced, who is then linked by email again.
 func (s *Service) ResetPassword(ctx context.Context, by audit.Actor, id uuid.UUID) (PasswordLink, error) {
 	var link PasswordLink
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -181,6 +183,9 @@ func (s *Service) ResetPassword(ctx context.Context, by audit.Actor, id uuid.UUI
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = NULL WHERE id = $1`, u.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM user_identities WHERE user_id = $1`, u.ID); err != nil {
 			return err
 		}
 		if err := endSessions(ctx, tx, u.ID); err != nil {

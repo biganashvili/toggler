@@ -22,6 +22,7 @@ it("sets the password with the link's token, then asks to log in", async () => {
   const s = scripted({
     "POST /api/v1/auth/set-password": () => noContent(),
     "GET /api/v1/me": () => problem(401, "not logged in"),
+    "GET /api/v1/sso": () => problem(402, "this is a paid feature"),
   });
   renderApp(s.api, "/set-password#token=tok_123");
 
