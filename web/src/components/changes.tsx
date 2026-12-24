@@ -38,6 +38,14 @@ export const statusLabel = (s: ChangeRequestStatus) => LABELS[s];
 const archived = (v: unknown) => typeof v === "object" && v !== null && (v as { archived?: boolean }).archived === true;
 
 /** One line: what the request does. */
+/**
+ * Whether an answer that may be the change itself or the request it became
+ * (200 or 202, SPEC §5) is the request.
+ */
+export function isChangeRequest(data: object | undefined): data is ChangeRequest {
+  return data !== undefined && "required_approvals" in data && "reviews" in data;
+}
+
 export function changeSummary(cr: ChangeRequest): string {
   if (cr.kind === "archive") return archived(cr.proposed_value) ? "Archive the flag" : "Restore the flag";
   return `${showValue(undefined, cr.base_value)} → ${showValue(undefined, cr.proposed_value)}`;

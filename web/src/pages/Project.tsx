@@ -39,3 +39,8 @@ export function useProject() {
 export function ordered(p: ProjectDetail) {
   return [...p.environments].sort((a, b) => a.sort_order - b.sort_order);
 }
+
+/** An environment's name, or its key if the project has no such environment. */
+export function envName(p: ProjectDetail, key: string) {
+  return p.environments.find((e) => e.key === key)?.name ?? key;
+}
