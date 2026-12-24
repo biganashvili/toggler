@@ -1,0 +1,23 @@
+{
+  "name": "toggler-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run gen && vitepress dev",
+    "build": "npm run gen && vitepress build",
+    "preview": "vitepress preview",
+    "gen": "node gen.mjs"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.4",
+    "vitepress-openapi": "^0.2.24",
+    "vue": "^3.5.48",
+    "yaml": "^2.9.1"
+  },
+  "overrides": {
+    "vite": "^6.4.6"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

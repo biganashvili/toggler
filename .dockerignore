@@ -5,6 +5,7 @@
 *.md
 !go.sum
 web/node_modules
+docs/site
 # The UI is built inside the image; keep the placeholder go:embed needs.
 web/dist/*
 !web/dist/.gitkeep

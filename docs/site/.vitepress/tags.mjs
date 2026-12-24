@@ -1,0 +1,14 @@
+// The API reference's pages: one per OpenAPI tag, in this order.
+export const TAGS = {
+  auth: "Setup and login",
+  users: "Users",
+  "api-tokens": "API tokens",
+  projects: "Projects, environments and flags",
+  "change-requests": "Change requests",
+  "sdk-keys": "SDK keys",
+  audit: "Audit log",
+  license: "License",
+  sdk: "SDK endpoints",
+  ofrep: "OFREP",
+  health: "Health and metrics",
+};

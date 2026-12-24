@@ -1,0 +1,30 @@
+# Toggler and Postgres, for trying it out on your own machine.
+# https://biganashvili.github.io/toggler/quickstart
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: toggler
+      POSTGRES_PASSWORD: toggler
+      POSTGRES_DB: toggler
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toggler -d toggler"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  toggler:
+    image: ghcr.io/biganashvili/toggler:${TOGGLER_VERSION:-0.1.0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://toggler:toggler@postgres:5432/toggler?sslmode=disable
+      PUBLIC_URL: http://localhost:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  postgres-data:
