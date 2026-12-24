@@ -8,6 +8,8 @@ that section as the release notes (docs/releasing.md).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
 The first release.
 
 ### Added
@@ -39,4 +41,5 @@ The first release.
 - **Providers** (separate repositories): Go, Node.js and Java, all passing
   the conformance suite.
 
-[Unreleased]: https://github.com/biganashvili/toggler/commits/main
+[Unreleased]: https://github.com/biganashvili/toggler/compare/v0.1.0...main
+[0.1.0]: https://github.com/biganashvili/toggler/releases/tag/v0.1.0
