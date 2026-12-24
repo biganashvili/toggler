@@ -554,6 +554,22 @@ paths:
           description: Only flags whose key or name contains this text, in any case.
           schema:
             type: string
+        - name: stale
+          in: query
+          description: >
+            true lists only stale flags; false, only the others. Left out,
+            both. A flag is stale when it has gone stale_days days without a
+            reported evaluation in any environment, counting from its creation
+            if it has never had one.
+          schema:
+            type: boolean
+        - name: stale_days
+          in: query
+          description: The stale threshold in days, at most USAGE_RETENTION_DAYS (default 90).
+          schema:
+            type: integer
+            minimum: 1
+            default: 30
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/cursor"
       responses:
@@ -670,6 +686,41 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/projects/{project}/flags/{flag}/usage:
+    parameters:
+      - $ref: "#/components/parameters/project"
+      - $ref: "#/components/parameters/flag"
+    get:
+      tags: [projects]
+      operationId: getFlagUsage
+      summary: A flag's daily evaluation totals, by environment.
+      description: >
+        From the usage providers report. The server writes reports every 10
+        seconds, so the latest may take that long to appear.
+      security:
+        - session: []
+      parameters:
+        - name: days
+          in: query
+          description: How many days, counting today (UTC), at most USAGE_RETENTION_DAYS (default 90).
+          schema:
+            type: integer
+            minimum: 1
+            default: 30
+      responses:
+        "200":
+          description: The flag's usage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlagUsage"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/projects/{project}/flags/{flag}/archive:
     parameters:
       - $ref: "#/components/parameters/project"
@@ -1249,6 +1300,36 @@ paths:
         "401":
           $ref: "#/components/responses/Problem"
 
+  /sdk/v1/usage:
+    post:
+      tags: [sdk]
+      operationId: reportUsage
+      summary: Report how often each flag was evaluated.
+      description: >
+        Counts are added to the flag's daily totals. Keys the SDK key's
+        environment doesn't serve are ignored. The server buffers reports in
+        memory and writes them every 10 seconds, so this never waits on the
+        database.
+      security:
+        - sdkKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UsageReport"
+      responses:
+        "202":
+          description: Accepted.
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /ofrep/v1/evaluate/flags/{key}:
     post:
       tags: [ofrep]
@@ -1747,7 +1828,7 @@ components:
 
     Flag:
       type: object
-      required: [id, key, name, description, type, values, revisions, created_at, archived_at]
+      required: [id, key, name, description, type, values, revisions, created_at, archived_at, last_evaluated_at]
       properties:
         id:
           type: string
@@ -1779,6 +1860,70 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the flag was archived; null while it is in use.
+        last_evaluated_at:
+          type: [string, "null"]
+          format: date-time
+          description: >
+            The latest evaluation a provider reported, in any environment,
+            within USAGE_RETENTION_DAYS; null if none.
+
+    FlagUsage:
+      type: object
+      required: [from, to, last_evaluated_at, daily]
+      additionalProperties: false
+      properties:
+        from:
+          type: string
+          format: date
+          description: The first UTC day covered.
+        to:
+          type: string
+          format: date
+          description: The last UTC day covered, today.
+        last_evaluated_at:
+          type: [string, "null"]
+          format: date-time
+          description: The latest evaluation reported in the period; null if none.
+        daily:
+          type: array
+          description: >
+            The days with evaluations, by day and then environment. Days and
+            environments with none are left out.
+          items:
+            type: object
+            required: [day, environment, evaluations]
+            additionalProperties: false
+            properties:
+              day:
+                type: string
+                format: date
+              environment:
+                type: string
+                description: The environment key.
+              evaluations:
+                type: integer
+                format: int64
+                minimum: 0
+
+    UsageReport:
+      type: object
+      required: [window_start, window_end, flags]
+      additionalProperties: false
+      properties:
+        window_start:
+          type: string
+          format: date-time
+        window_end:
+          type: string
+          format: date-time
+          description: Not before window_start.
+        flags:
+          type: object
+          description: Evaluations in the window, by flag key.
+          additionalProperties:
+            type: integer
+            format: int64
+            minimum: 0
 
     FlagEdit:
       type: object

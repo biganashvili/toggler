@@ -45,6 +45,18 @@ func (h *Handler) listFlags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Search = r.URL.Query().Get("search")
+	if r.URL.Query().Has("stale") {
+		stale, err := boolParam(r, "stale", false)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		q.Stale = &stale
+	}
+	if q.StaleDays, err = intParam(r, "stale_days", flags.DefaultStaleDays); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	page, err := h.flags.ListFlags(r.Context(), r.PathValue("project"), q)
 	if err != nil {
 		h.fail(w, r, err)
@@ -60,6 +72,20 @@ func (h *Handler) getFlag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, f)
+}
+
+func (h *Handler) flagUsage(w http.ResponseWriter, r *http.Request) {
+	days, err := intParam(r, "days", flags.DefaultUsageDays)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	u, err := h.flags.FlagUsage(r.Context(), r.PathValue("project"), r.PathValue("flag"), days)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
 }
 
 func (h *Handler) editFlag(w http.ResponseWriter, r *http.Request) {

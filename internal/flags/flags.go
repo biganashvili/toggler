@@ -70,6 +70,9 @@ type Flag struct {
 	Revisions   map[string]int64           `json:"revisions"` // of each value, by environment key; an edit sends it
 	CreatedAt   time.Time                  `json:"created_at"`
 	ArchivedAt  *time.Time                 `json:"archived_at"` // nil while in use
+	// LastEvaluatedAt is the latest evaluation any provider reported, in any
+	// environment, within the usage retention period; nil if none.
+	LastEvaluatedAt *time.Time `json:"last_evaluated_at"`
 }
 
 // NewFlag is what's needed to create a flag.
@@ -89,6 +92,7 @@ type Service struct {
 	tenant    tenants.Tenant
 	changed   ChangeFunc
 	emergency EmergencyFunc
+	usageDays int // USAGE_RETENTION_DAYS: how far back usage goes
 }
 
 // EmergencyFunc is told, after commit, of every change that bypassed
@@ -117,8 +121,8 @@ type Emergency struct {
 // NewService returns a Service. changed is called after every change to what
 // an environment serves, emergency after every change that bypassed
 // approval.
-func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc, emergency EmergencyFunc) *Service {
-	return &Service{pool: pool, tenant: tenant, changed: changed, emergency: emergency}
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc, emergency EmergencyFunc, usageDays int) *Service {
+	return &Service{pool: pool, tenant: tenant, changed: changed, emergency: emergency, usageDays: usageDays}
 }
 
 // CreateProject creates an empty project.

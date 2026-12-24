@@ -71,6 +71,7 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h.mux.Handle("POST /api/v1/projects/{project}/flags", h.requireUser(h.createFlag))
 	h.mux.Handle("GET /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.getFlag))
 	h.mux.Handle("PATCH /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.editFlag))
+	h.mux.Handle("GET /api/v1/projects/{project}/flags/{flag}/usage", h.requireUser(h.flagUsage))
 	h.mux.Handle("DELETE /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.deleteFlag))
 	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/archive", h.requireUser(h.archiveFlag))
 	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/restore", h.requireUser(h.restoreFlag))
