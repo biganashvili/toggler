@@ -302,16 +302,13 @@ func TestConcurrentApprovalsOfRequestsForOneValueApplyExactlyOne(t *testing.T) {
 	}
 }
 
-func TestAnExpiredRequestCannotBeApproved(t *testing.T) {
-	env := servertest.DefaultEnv(t)
+func TestAnExpiredRequestCannotBeApprovedEvenBeforeTheSweep(t *testing.T) {
+	// A sweep too rare to run during the test: the approval itself checks
+	// expires_at.
+	env := servertest.DefaultEnv(t).With("CHANGE_REQUEST_TTL", "1s").With("CHANGE_REQUEST_EXPIRY_INTERVAL", "1h")
 	srv, admin, member, key := protectedShop(t, env, 1)
 	cr := requestChange(t, srv, member, true, 1)
-	// The job that marks requests expired comes with #26; time passing is
-	// played by moving expires_at into the past.
-	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
-		`UPDATE change_requests SET expires_at = now() - interval '1 second'`); err != nil {
-		t.Fatal(err)
-	}
+	time.Sleep(1100 * time.Millisecond)
 
 	wantProblem(t, crAction(t, srv, admin, cr, "approve"), http.StatusConflict)
 	if v := servedFlags(t, srv, key)["new-checkout"].Value; v != false {

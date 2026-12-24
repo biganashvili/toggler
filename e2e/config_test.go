@@ -46,10 +46,12 @@ func anyErrorMentions(logs []servertest.LogLine, s string) bool {
 
 func TestInvalidSettingStopsServerWithClearError(t *testing.T) {
 	cases := map[string]string{
-		"PUBLIC_URL":   "not a url",
-		"LOG_LEVEL":    "loud",
-		"AUTO_MIGRATE": "maybe",
-		"SESSION_TTL":  "a week",
+		"PUBLIC_URL":                     "not a url",
+		"LOG_LEVEL":                      "loud",
+		"AUTO_MIGRATE":                   "maybe",
+		"SESSION_TTL":                    "a week",
+		"CHANGE_REQUEST_TTL":             "14d",
+		"CHANGE_REQUEST_EXPIRY_INTERVAL": "0s",
 	}
 	for name, value := range cases {
 		t.Run(name, func(t *testing.T) {

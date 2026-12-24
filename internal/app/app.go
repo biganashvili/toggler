@@ -126,6 +126,7 @@ func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool
 			go h.changes.Run(ctx)
 			go usageRecorder.Run(ctx)
 			go usage.Retain(ctx, pool, cfg.UsageRetentionDays, logger)
+			go h.flags.ExpireRequestsEvery(ctx, cfg.ChangeRequestSweep, logger)
 			rt.handlers.Store(h)
 			logger.Info("started")
 			return
@@ -148,6 +149,7 @@ type handlers struct {
 	api     http.Handler // /api/v1
 	sdk     http.Handler // /sdk/v1 and /ofrep/v1
 	changes *propagate.Listener
+	flags   *flags.Service
 }
 
 // startup does the work that must finish before the server is fully started,
@@ -189,7 +191,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	}
 	svc := api.Services{
 		Auth:    auth.NewService(pool, tenant, cfg.SessionTTL, cfg.PasswordLinkTTL, cfg.PublicURL),
-		Flags:   flags.NewService(pool, tenant, envChanged, func(e flags.Emergency) { webhooks.Send(e) }, cfg.UsageRetentionDays),
+		Flags:   flags.NewService(pool, tenant, envChanged, func(e flags.Emergency) { webhooks.Send(e) }, cfg.UsageRetentionDays, cfg.ChangeRequestTTL),
 		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
 		Audit:   audit.NewLog(pool, tenant),
 		// Only /api/v1 gets the license. The SDK handler below must never
@@ -200,6 +202,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 		api:     api.New(svc, logger, cfg.SecureCookies()),
 		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, stopStreams, usageRecorder),
 		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval),
+		flags:   svc.Flags,
 	}, nil
 }
 

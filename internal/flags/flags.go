@@ -92,7 +92,8 @@ type Service struct {
 	tenant    tenants.Tenant
 	changed   ChangeFunc
 	emergency EmergencyFunc
-	usageDays int // USAGE_RETENTION_DAYS: how far back usage goes
+	usageDays int           // USAGE_RETENTION_DAYS: how far back usage goes
+	crTTL     time.Duration // CHANGE_REQUEST_TTL: how long a change request waits for review
 }
 
 // EmergencyFunc is told, after commit, of every change that bypassed
@@ -121,8 +122,8 @@ type Emergency struct {
 // NewService returns a Service. changed is called after every change to what
 // an environment serves, emergency after every change that bypassed
 // approval.
-func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc, emergency EmergencyFunc, usageDays int) *Service {
-	return &Service{pool: pool, tenant: tenant, changed: changed, emergency: emergency, usageDays: usageDays}
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc, emergency EmergencyFunc, usageDays int, changeRequestTTL time.Duration) *Service {
+	return &Service{pool: pool, tenant: tenant, changed: changed, emergency: emergency, usageDays: usageDays, crTTL: changeRequestTTL}
 }
 
 // CreateProject creates an empty project.
