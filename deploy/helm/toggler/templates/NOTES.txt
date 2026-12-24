@@ -1,0 +1,13 @@
+Toggler {{ .Values.image.tag | default .Chart.AppVersion }} is installed as {{ include "toggler.fullname" . }}.
+
+{{- if .Values.ingress.enabled }}
+Open {{ .Values.publicURL }} to create the first admin.
+{{- else }}
+Try it locally:
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "toggler.fullname" . }} 8080:{{ .Values.service.port }}
+then open http://localhost:8080 to create the first admin.
+(publicURL is {{ .Values.publicURL }}: cookies and links use it.)
+{{- end }}
+
+Each copy is ready once migrations are done:
+  kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/instance={{ .Release.Name }}

@@ -1,0 +1,191 @@
+# Publishes a release when a vX.Y.Z tag is pushed (docs/releasing.md):
+#   - the multi-arch image, ghcr.io/<owner>/toggler:X.Y.Z, with an SBOM and
+#     provenance, signed with cosign (keyless, through GitHub's OIDC);
+#   - the Helm chart, oci://ghcr.io/<owner>/charts/toggler, signed the same way;
+#   - a GitHub release whose notes are the tag's CHANGELOG.md section.
+# Nothing is published unless the whole CI passes on the tagged commit.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/toggler
+  CHARTS: ghcr.io/${{ github.repository_owner }}/charts
+  HELM_VERSION: v3.22.2
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag is vX.Y.Z on main
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-pre"; exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          [[ "$version" == *-* ]] && echo "prerelease=true" >> "$GITHUB_OUTPUT" || echo "prerelease=false" >> "$GITHUB_OUTPUT"
+      - name: CHANGELOG.md has a section for it
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            /^## \[/ { if (found) exit }
+            found' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no \"## [$VERSION]\" section with entries"; exit 1
+          fi
+          cat notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      packages: write # its conformance-image job asks for it; it pushes only from main
+
+  image:
+    needs: [check, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless signing
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          # X.Y.Z always; X.Y and latest only for a final release.
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          flavor: latest=auto
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ needs.check.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign the image
+        run: cosign sign --yes "$IMAGE@${{ steps.build.outputs.digest }}"
+
+  chart:
+    needs: [check, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: sigstore/cosign-installer@v3
+      - name: Package
+        run: helm package deploy/helm/toggler --version "$VERSION" --app-version "$VERSION" -d dist
+      - name: Push
+        id: push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "dist/toggler-$VERSION.tgz" "oci://$CHARTS" 2>&1 | tee push.log
+          digest=$(grep -o 'sha256:[0-9a-f]\{64\}' push.log | head -1)
+          [ -n "$digest" ] || { echo "::error::no digest in helm push output"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign
+        run: |
+          cosign sign --yes "$CHARTS/toggler@${{ steps.push.outputs.digest }}"
+          cosign sign-blob --yes --bundle "dist/toggler-$VERSION.tgz.sigstore.json" "dist/toggler-$VERSION.tgz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chart
+          path: dist/
+
+  release:
+    needs: [check, image, chart]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create the GitHub release
+        run: |
+          {
+            cat artifacts/notes/notes.md
+            echo
+            echo "## Install"
+            echo
+            echo '```sh'
+            echo "docker pull $IMAGE:$VERSION"
+            echo "helm install toggler oci://$CHARTS/toggler --version $VERSION --set publicURL=https://toggler.example.com --set database.url=postgres://..."
+            echo '```'
+            echo
+            echo "- Image: \`$IMAGE@${{ needs.image.outputs.digest }}\`"
+            echo "- Chart: \`$CHARTS/toggler@${{ needs.chart.outputs.digest }}\`"
+            echo
+            echo "Both are signed with cosign by this repository's release workflow. To verify:"
+            echo
+            echo '```sh'
+            echo "cosign verify $IMAGE:$VERSION \\"
+            echo "  --certificate-identity-regexp '^https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/tags/v' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+          } > release-notes.md
+          flags=()
+          [ "${{ needs.check.outputs.prerelease }}" = true ] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" --repo "${{ github.repository }}" --verify-tag \
+            --title "Toggler $VERSION" --notes-file release-notes.md "${flags[@]}" \
+            artifacts/chart/*

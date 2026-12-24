@@ -1,0 +1,42 @@
+# Changelog
+
+Notable changes to the Toggler server, its image and its Helm chart. The
+format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+versions follow [Semantic Versioning](https://semver.org/). The release
+workflow publishes a tag only if this file has a section for it, and uses
+that section as the release notes (docs/releasing.md).
+
+## [Unreleased]
+
+The first release.
+
+### Added
+
+- **Flags:** projects, environments and typed flags (boolean, string,
+  number, JSON), with per-environment values, archiving and restoring.
+- **SDK serving:** `GET /sdk/v1/flags` with ETags, server-sent events on
+  `/sdk/v1/stream`, and OFREP. Every answer comes from in-memory snapshots;
+  changes reach every server copy within a second through Postgres
+  LISTEN/NOTIFY, with a periodic version check as a safety net.
+- **SDK keys** per environment, with rotation and expiry.
+- **Approvals:** protected environments turn changes into change requests
+  that need a set number of approvals, go stale when their base changes, and
+  expire. Admins can override in an emergency, with a reason and a signed
+  webhook.
+- **Users and access:** a first-admin setup, roles, password links, and API
+  tokens.
+- **Audit log** of every change, queryable by project, environment, actor
+  and action.
+- **Usage:** providers report evaluation counts; flags that haven't been
+  evaluated recently are marked stale.
+- **Admin UI** for all of the above, embedded in the server.
+- **Operations:** `/healthz` and `/readyz`, Prometheus metrics on
+  `/metrics`, OpenTelemetry tracing over OTLP/HTTP, JSON logs, embedded
+  migrations under an advisory lock, and rate limiting on the API.
+- **Packaging:** a multi-arch (amd64, arm64) distroless image and a Helm
+  chart (Deployment, Service, optional Ingress, PodDisruptionBudget,
+  ServiceMonitor; Postgres not included), both signed with cosign.
+- **Providers** (separate repositories): Go, Node.js and Java, all passing
+  the conformance suite.
+
+[Unreleased]: https://github.com/biganashvili/toggler/commits/main

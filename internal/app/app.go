@@ -100,7 +100,7 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 	srv.RegisterOnShutdown(func() { close(stopStreams) })
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
-	logger.Info("listening", "addr", ln.Addr().String())
+	logger.Info("listening", "addr", ln.Addr().String(), "version", buildVersion())
 
 	webhooks := webhook.New(cfg.EmergencyWebhookURL, cfg.EmergencyWebhookSecret, logger, m)
 	usageRecorder := usage.NewRecorder(pool, logger)
@@ -311,9 +311,16 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-// buildVersion is the module version the binary was built at, such as
-// v1.2.0, or "(devel)" for a local build.
+// Version is the release this binary is, such as 1.2.0. Release builds set
+// it with -ldflags "-X github.com/biganashvili/toggler/internal/app.Version=...".
+var Version string
+
+// buildVersion is Version, or else the module version the binary was built
+// at, such as v1.2.0 for go install, or "(devel)" for a local build.
 func buildVersion() string {
+	if Version != "" {
+		return Version
+	}
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		return bi.Main.Version
 	}
