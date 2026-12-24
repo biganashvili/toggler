@@ -8,6 +8,7 @@ import { EnvironmentsPage } from "./pages/Environments";
 import { SDKKeysPage } from "./pages/SDKKeys";
 import { TokensPage } from "./pages/Tokens";
 import { ChangePage, ChangesPage } from "./pages/Changes";
+import { AuditPage } from "./pages/Audit";
 import { UsersPage } from "./pages/Users";
 import { ProjectLayout } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
@@ -264,6 +265,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
           <Link to="/projects" className="brand">Toggler</Link>
           <span className="spacer" />
           <NavLink to="/changes">Changes</NavLink>
+          <NavLink to="/audit">Audit log</NavLink>
           {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
           <NavLink to="/tokens">API tokens</NavLink>
           <Link to="/license">License</Link>
@@ -283,6 +285,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
               <Route path="flags/:flag" element={<FlagPage />} />
             </Route>
             <Route path="/changes" element={<ChangesPage />} />
+            <Route path="/audit" element={<AuditPage />} />
             <Route path="/changes/:id" element={<ChangePage />} />
             <Route path="/users" element={<UsersPage />} />
             <Route path="/tokens" element={<TokensPage />} />
