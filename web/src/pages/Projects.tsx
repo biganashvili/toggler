@@ -2,7 +2,7 @@ import { type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { problemMessage } from "../api/client";
 import { SLUG_PATTERN } from "../components/text";
-import { ErrorText, usePaged, useSubmit } from "../load";
+import { ErrorText, LoadMore, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
 
 /** Every project, a page at a time, and a form to create one. */
@@ -27,11 +27,7 @@ export function ProjectsPage() {
           ))}
         </ul>
       )}
-      {list.loadMore && (
-        <button type="button" onClick={list.loadMore} disabled={list.loadingMore}>
-          Load more
-        </button>
-      )}
+      <LoadMore list={list} />
       <CreateProject />
     </section>
   );

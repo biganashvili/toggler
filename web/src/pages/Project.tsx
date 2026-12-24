@@ -20,7 +20,7 @@ export function ProjectLayout() {
         <NavLink to={`/projects/${project}/environments`}>Environments</NavLink>
         {user.role === "admin" && <NavLink to={`/projects/${project}/sdk-keys`}>SDK keys</NavLink>}
       </nav>
-      <Outlet context={{ project: detail.data, reloadProject: detail.reload, setProject: detail.setData } satisfies ProjectContext} />
+      <Outlet context={{ project: detail.data, reloadProject: detail.reload } satisfies ProjectContext} />
     </section>
   );
 }
@@ -28,7 +28,6 @@ export function ProjectLayout() {
 type ProjectContext = {
   project: ProjectDetail;
   reloadProject: () => Promise<void>;
-  setProject: (update: (p: ProjectDetail) => ProjectDetail) => void;
 };
 
 /** The project a tab belongs to, with its environments. */

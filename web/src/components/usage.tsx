@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { components } from "../api/schema";
+import { when } from "./text";
 
 type Usage = components["schemas"]["FlagUsage"];
 
@@ -32,7 +33,7 @@ export function LastEvaluated({ at }: { at: string | null }) {
   }
   return (
     <p>
-      Last evaluated <time dateTime={at}>{new Date(at).toLocaleString()}</time>
+      Last evaluated <time dateTime={at}>{when(at)}</time>
     </p>
   );
 }

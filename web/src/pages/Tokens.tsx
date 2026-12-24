@@ -4,6 +4,8 @@ import type { components } from "../api/schema";
 import { ShownOnce } from "../components/secret";
 import { ErrorText, useLoad, useSubmit } from "../load";
 import { useSession } from "../session";
+import { when } from "../components/text";
+import { ConfirmInline } from "../components/confirm";
 
 type APIToken = components["schemas"]["APIToken"];
 
@@ -16,7 +18,6 @@ const EXPIRIES = [
   { label: "Never", value: "" },
 ];
 
-const when = (t: string) => new Date(t).toLocaleString();
 
 function state(t: APIToken): string {
   switch (t.status) {
@@ -166,15 +167,9 @@ function TokenRow({ token: t, onChanged }: { token: APIToken; onChanged: () => P
           </button>
         )}
         {confirming && (
-          <span role="group" aria-label={`Confirm revoking ${t.name}`}>
-            Revoke {t.name} now? Anything using it gets 401 at once.{" "}
-            <button type="button" className="danger" onClick={() => void revoke()} disabled={busy}>
-              Yes, revoke
-            </button>
-            <button type="button" onClick={() => setConfirming(false)}>
-              Cancel
-            </button>
-          </span>
+          <ConfirmInline label={`Confirm revoking ${t.name}`} confirm="Yes, revoke" busy={busy} onConfirm={revoke} onCancel={() => setConfirming(false)}>
+            Revoke {t.name} now? Anything using it gets 401 at once.
+          </ConfirmInline>
         )}
         <ErrorText error={error} />
       </td>

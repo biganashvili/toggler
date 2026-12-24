@@ -5,7 +5,7 @@ import { ErrorText, useSubmit } from "../load";
 import { useSession } from "../session";
 
 /** What each paid feature is, for people. */
-export const FEATURE_NAMES: Record<PaidFeature, string> = {
+const FEATURE_NAMES: Record<PaidFeature, string> = {
   sso: "Single sign-on (OIDC and SAML)",
   scim: "User provisioning (SCIM)",
   roles: "Fine-grained roles",
