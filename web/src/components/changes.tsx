@@ -51,19 +51,26 @@ export function Diff({ cr }: { cr: ChangeRequest }) {
       </p>
     );
   }
-  const show = (v: unknown) => (typeof v === "object" && v !== null ? JSON.stringify(v, null, 2) : showValue(undefined, v));
+  return <BeforeAfter before={cr.base_value} after={cr.proposed_value} beforeLabel={`Before (revision ${cr.base_revision})`} />;
+}
+
+/** A value as text: objects pretty-printed, nothing as "—". */
+const show = (v: unknown) => (v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v, null, 2) : showValue(undefined, v));
+
+/** Two values side by side, before and after a change. */
+export function BeforeAfter({ before, after, beforeLabel = "Before", label = "Change" }: { before: unknown; after: unknown; beforeLabel?: string; label?: string }) {
   return (
-    <dl className="diff" aria-label="Change">
+    <dl className="diff" aria-label={label}>
       <div className="before">
-        <dt>Before (revision {cr.base_revision})</dt>
+        <dt>{beforeLabel}</dt>
         <dd>
-          <pre>{show(cr.base_value)}</pre>
+          <pre>{show(before)}</pre>
         </dd>
       </div>
       <div className="after">
         <dt>After</dt>
         <dd>
-          <pre>{show(cr.proposed_value)}</pre>
+          <pre>{show(after)}</pre>
         </dd>
       </div>
     </dl>
