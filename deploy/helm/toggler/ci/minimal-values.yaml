@@ -1,0 +1,4 @@
+# The least an install needs.
+publicURL: http://toggler.example.com
+database:
+  url: postgres://toggler:toggler@postgres:5432/toggler?sslmode=disable

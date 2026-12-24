@@ -1,0 +1,29 @@
+# Every optional part on.
+publicURL: https://toggler.example.com
+database:
+  existingSecret: toggler-db
+  existingSecretKey: url
+emergencyWebhook:
+  url: https://hooks.example.com/toggler
+  secret: s3cret
+env:
+  LOG_LEVEL: debug
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  SSE_HEARTBEAT_INTERVAL: 15s
+extraEnv:
+  - name: SESSION_TTL
+    value: 24h
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  tls:
+    - secretName: toggler-tls
+      hosts: [toggler.example.com]
+podDisruptionBudget:
+  maxUnavailable: 1
+serviceMonitor:
+  enabled: true
+  labels:
+    release: prometheus

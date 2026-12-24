@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "toggler.fullname" . }}-test
+  labels:
+    {{- include "toggler.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    # Through the Service: ready, and the SDK endpoint answers (401 without
+    # a key means it is serving).
+    - name: ready
+      image: busybox:1.37
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      command: ["sh", "-ec"]
+      args:
+        - |
+          base=http://{{ include "toggler.fullname" . }}:{{ .Values.service.port }}
+          wget -qO- "$base/readyz"
+          wget -S -qO- "$base/sdk/v1/flags" 2>&1 | grep -q "401 Unauthorized"
+          echo "sdk endpoint answers"

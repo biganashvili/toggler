@@ -1,0 +1,13 @@
+apiVersion: v2
+name: toggler
+description: Self-hosted feature flags for OpenFeature. Postgres is not included; bring your own.
+type: application
+# The release workflow sets both from the tag (vX.Y.Z → X.Y.Z).
+version: 0.0.0
+appVersion: "0.0.0"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/biganashvili/toggler
+sources:
+  - https://github.com/biganashvili/toggler
+license: Apache-2.0
+keywords: [feature-flags, openfeature]

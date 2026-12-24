@@ -1,0 +1,120 @@
+# Default values for toggler. Postgres is not included: point
+# database.url (or database.existingSecret) at your own.
+
+image:
+  repository: ghcr.io/biganashvili/toggler
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Copies of the server. Each keeps every snapshot in memory and follows
+# changes through Postgres LISTEN/NOTIFY, so any number can run.
+replicaCount: 2
+
+# Required: the address users and SDKs reach the server at, used for
+# cookies and links (PUBLIC_URL). Use https in production: session cookies
+# get the Secure flag only then (or on localhost).
+publicURL: ""
+
+database:
+  # postgres://user:password@host:5432/toggler. The chart stores it in a
+  # Secret. Leave empty to use existingSecret instead.
+  url: ""
+  # A Secret you manage that holds the URL.
+  existingSecret: ""
+  existingSecretKey: DATABASE_URL
+
+emergencyWebhook:
+  # Where emergency overrides are POSTed (SPEC §6); empty sends nothing.
+  url: ""
+  # The HMAC secret: give it here (the chart makes a Secret) or name a
+  # Secret you manage.
+  secret: ""
+  existingSecret: ""
+  existingSecretKey: EMERGENCY_WEBHOOK_SECRET
+
+metrics:
+  # METRICS_ENABLED: serves /metrics on the HTTP port.
+  enabled: true
+
+# Any other setting from SPEC §8, as NAME: value, e.g.
+#   LOG_LEVEL: debug
+#   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability:4318
+env: {}
+# Full EnvVar entries, e.g. values from your own Secrets.
+extraEnv: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automount: false
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+# Graceful shutdown ends streams at once and drains requests for up to 10s.
+terminationGracePeriodSeconds: 30
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  # Server-sent events need an idle timeout above 30s (SPEC §8). For
+  # ingress-nginx, for example:
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  #   nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  annotations: {}
+  hosts:
+    - host: toggler.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: toggler-tls
+  #    hosts: [toggler.example.com]
+
+podDisruptionBudget:
+  enabled: true
+  # Set one of the two.
+  minAvailable: 1
+  maxUnavailable: ""
+
+# A Prometheus Operator ServiceMonitor for /metrics. Needs the
+# monitoring.coreos.com CRDs and metrics.enabled.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+# Defaults to spreading the copies across nodes, softly.
+topologySpreadConstraints: []
