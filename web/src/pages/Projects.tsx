@@ -1,7 +1,9 @@
 import { type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { problemMessage } from "../api/client";
-import { ErrorText, usePaged, useSession, useSubmit } from "../session";
+import { SLUG_PATTERN } from "../components/text";
+import { ErrorText, usePaged, useSubmit } from "../load";
+import { useSession } from "../session";
 
 /** Every project, a page at a time, and a form to create one. */
 export function ProjectsPage() {
@@ -57,7 +59,7 @@ function CreateProject() {
       <h2>New project</h2>
       <label>
         Key
-        <input name="key" required pattern="[a-z0-9][a-z0-9\-]{0,39}" title="Lowercase letters, digits and dashes" />
+        <input name="key" required pattern={SLUG_PATTERN} title="Lowercase letters, digits and dashes" />
       </label>
       <label>
         Name

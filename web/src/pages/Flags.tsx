@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { problemMessage, type Flag } from "../api/client";
 import { parseValue, showValue, toText, ValueEditor, type FlagType } from "../components/values";
-import { ErrorText, usePaged, useSession, useSubmit } from "../session";
+import { ErrorText, usePaged, useSubmit } from "../load";
+import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
 
 /** The project's flags with a value column per environment, searchable. */
@@ -64,7 +65,12 @@ export function FlagsPage() {
           Load more
         </button>
       )}
-      {!archived && <CreateFlag onCreated={(f) => list.add(f, (a, b) => a.key.localeCompare(b.key))} />}
+      {!archived && envs.length === 0 && (
+        <p>
+          Flags need an environment to hold their values. <Link to={`/projects/${project.key}/environments`}>Create an environment</Link> first.
+        </p>
+      )}
+      {!archived && envs.length > 0 && <CreateFlag onCreated={(f) => list.add(f, (a, b) => a.key.localeCompare(b.key))} />}
     </>
   );
 }

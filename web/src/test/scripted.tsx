@@ -64,8 +64,11 @@ function match(pattern: string, path: string): Record<string, string> | undefine
   return params;
 }
 
-/** A JSON response; T ties the body to the API's schema. */
-export function json<T>(status: number, body: T): Response {
+/**
+ * A JSON response whose body must match the named schema of the generated
+ * OpenAPI types, so a fake can't drift from the contract.
+ */
+export function json<K extends keyof Schemas>(status: number, _schema: K, body: Schemas[K]): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
@@ -107,7 +110,7 @@ export const anEvent = (o: Partial<AuditEvent> = {}): AuditEvent => ({
 });
 
 /** Signed in as user. */
-export const signedIn = (user: User = admin) => ({ "GET /api/v1/me": () => json(200, user) });
+export const signedIn = (user: User = admin) => ({ "GET /api/v1/me": () => json(200, "User", user) });
 
 /** Renders the app at path. */
 export function renderApp(api: ReturnType<typeof scripted>["api"], path = "/") {

@@ -1,11 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { problemMessage } from "../api/client";
-import type { components } from "../api/schema";
-import { ErrorText, useSession, useSubmit } from "../session";
+import { problemMessage, type Environment, type EnvironmentEdit } from "../api/client";
+import { approvals, SLUG_PATTERN } from "../components/text";
+import { ErrorText, useSubmit } from "../load";
+import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
 
-type Environment = components["schemas"]["Environment"];
-type EnvironmentEdit = components["schemas"]["EnvironmentEdit"];
 
 /** The project's environments: create, rename, reorder, and protection. */
 export function EnvironmentsPage() {
@@ -18,7 +17,7 @@ export function EnvironmentsPage() {
       ) : (
         <ul aria-label="Environments" className="plain envs">
           {envs.map((e, i) => (
-            <EnvironmentItem key={e.id} env={e} first={i === 0} last={i === envs.length - 1} />
+            <EnvironmentItem key={e.id} env={e} position={i + 1} last={i === envs.length - 1} />
           ))}
         </ul>
       )}
@@ -45,7 +44,8 @@ function useEditEnvironment(env: Environment) {
   return { ...state, edit };
 }
 
-function EnvironmentItem({ env, first, last }: { env: Environment; first: boolean; last: boolean }) {
+/** One environment; position is its 1-based place in the list. */
+function EnvironmentItem({ env, position, last }: { env: Environment; position: number; last: boolean }) {
   const { user } = useSession();
   const { error, busy, edit } = useEditEnvironment(env);
   const [renaming, setRenaming] = useState(false);
@@ -76,14 +76,14 @@ function EnvironmentItem({ env, first, last }: { env: Environment; first: boolea
           </>
         )}
         <span className="spacer" />
-        <button type="button" aria-label={`Move ${env.name} up`} disabled={first || busy} onClick={() => edit({ position: env.sort_order - 1 })}>
+        <button type="button" aria-label={`Move ${env.name} up`} disabled={position === 1 || busy} onClick={() => edit({ position: position - 1 })}>
           Move up
         </button>
-        <button type="button" aria-label={`Move ${env.name} down`} disabled={last || busy} onClick={() => edit({ position: env.sort_order + 1 })}>
+        <button type="button" aria-label={`Move ${env.name} down`} disabled={last || busy} onClick={() => edit({ position: position + 1 })}>
           Move down
         </button>
       </div>
-      <p>{env.protected ? `Protected: ${env.required_approvals} ${env.required_approvals === 1 ? "approval" : "approvals"} needed` : "Not protected"}</p>
+      <p>{env.protected ? `Protected: ${approvals(env.required_approvals)} needed` : "Not protected"}</p>
       {user.role === "admin" && <Protection env={env} />}
       <ErrorText error={error} />
     </li>
@@ -160,7 +160,7 @@ function CreateEnvironment({ envs }: { envs: Environment[] }) {
       <h2>New environment</h2>
       <label>
         Key
-        <input name="key" required pattern="[a-z0-9][a-z0-9\-]{0,39}" title="Lowercase letters, digits and dashes" />
+        <input name="key" required pattern={SLUG_PATTERN} title="Lowercase letters, digits and dashes" />
       </label>
       <label>
         Name

@@ -1,8 +1,8 @@
 import { NavLink, Outlet, useOutletContext, useParams } from "react-router";
-import type { components } from "../api/schema";
-import { ErrorText, useLoad, useSession } from "../session";
+import type { ProjectDetail } from "../api/client";
+import { ErrorText, useLoad } from "../load";
+import { useSession } from "../session";
 
-export type ProjectDetail = components["schemas"]["ProjectDetail"];
 
 /** A project's header and tabs; the tab's page renders below. */
 export function ProjectLayout() {

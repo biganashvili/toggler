@@ -6,7 +6,7 @@ import { aProject, json, problem, renderApp, scripted, signedIn } from "../test/
 afterEach(cleanup);
 
 const page = (items: ReturnType<typeof aProject>[], next: string | null = null) =>
-  json(200, { items, next_cursor: next });
+  json(200, "ProjectPage", { items, next_cursor: next });
 
 it("lists projects, linking to each", async () => {
   const s = scripted({
@@ -44,10 +44,10 @@ it("creates a project and opens it", async () => {
   const s = scripted({
     ...signedIn(),
     "GET /api/v1/projects": () => page([]),
-    "POST /api/v1/projects": ({ body }) => json(201, aProject({ key: body.key, name: body.name })),
+    "POST /api/v1/projects": ({ body }) => json(201, "Project", aProject({ key: body.key, name: body.name })),
     "GET /api/v1/projects/:project": ({ params }) =>
-      json(200, { ...aProject({ key: params.project!, name: "API" }), environments: [] }),
-    "GET /api/v1/projects/:project/flags": () => json(200, { items: [], next_cursor: null }),
+      json(200, "ProjectDetail", { ...aProject({ key: params.project!, name: "API" }), environments: [] }),
+    "GET /api/v1/projects/:project/flags": () => json(200, "FlagPage", { items: [], next_cursor: null }),
   });
   renderApp(s.api, "/projects");
 

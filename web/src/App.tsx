@@ -6,7 +6,8 @@ import { FlagsPage } from "./pages/Flags";
 import { EnvironmentsPage } from "./pages/Environments";
 import { ProjectLayout } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
-import { ErrorText, Session, UNREACHABLE, useSubmit } from "./session";
+import { ErrorText, UNREACHABLE, useSubmit } from "./load";
+import { Session } from "./session";
 
 type State =
   | { screen: "loading" }
@@ -37,6 +38,22 @@ export function App({ api }: { api: Api }) {
   useEffect(() => {
     void start();
   }, [start]);
+
+  // A 401 from any call after login means the session ended (expired, or
+  // ended elsewhere): back to the login form instead of failing every action.
+  useEffect(() => {
+    const ended = {
+      onResponse({ request, response }: { request: Request; response: Response }) {
+        const path = new URL(request.url).pathname;
+        if (response.status === 401 && path !== "/api/v1/me" && path !== "/api/v1/auth/login") {
+          setState((s) => (s.screen === "home" ? { screen: "login", notice: "Your session has ended. Log in again." } : s));
+        }
+        return undefined;
+      },
+    };
+    api.use(ended);
+    return () => api.eject(ended);
+  }, [api]);
 
   switch (state.screen) {
     case "loading":

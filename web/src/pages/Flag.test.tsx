@@ -11,15 +11,15 @@ const shop = { ...aProject(), environments: [prod, staging] };
 
 const T = "2026-12-24T11:00:00Z";
 const valueOf = (f: Flag, env: string, value: unknown, revision: number) =>
-  json(200, { flag: f.key, environment: env, type: f.type, value, revision, updated_at: T });
+  json(200, "FlagValue", { flag: f.key, environment: env, type: f.type, value, revision, updated_at: T });
 
 /** The flag page for f, with the routes a test adds. */
 function flagPage(f: Flag, routes: Parameters<typeof scripted>[0] = {}) {
   const s = scripted({
     ...signedIn(),
-    "GET /api/v1/projects/:project": () => json(200, shop),
-    "GET /api/v1/projects/:project/flags/:flag": () => json(200, f),
-    "GET /api/v1/audit": () => json(200, { items: [], next_cursor: null }),
+    "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", shop),
+    "GET /api/v1/projects/:project/flags/:flag": () => json(200, "Flag", f),
+    "GET /api/v1/audit": () => json(200, "AuditEventPage", { items: [], next_cursor: null }),
     ...routes,
   });
   renderApp(s.api, `/projects/shop/flags/${f.key}`);
@@ -137,7 +137,7 @@ it("in a protected environment, requests the change with a comment", async () =>
   const f = aFlag({ values: { staging: false, prod: false }, revisions: { staging: 1, prod: 7 } });
   const s = flagPage(f, {
     "PUT /api/v1/projects/:project/flags/:flag/values/:env": ({ body }) =>
-      json(202, {
+      json(202, "ChangeRequest", {
         id: "0190c3c0-0000-7000-8000-0000000000aa", kind: "set_value", project: "shop", flag: f.key, environment: "prod",
         status: "pending", comment: body.comment, base_revision: 7, base_value: false, proposed_value: body.value,
         required_approvals: 2, requested_by: { id: "0190c3c0-0000-7000-8000-0000000000ab", email: "admin@example.com" },
@@ -160,7 +160,7 @@ it("in a protected environment, requests the change with a comment", async () =>
 const unprotected = { ...aProject(), environments: [staging] };
 const archivedAt = "2026-12-24T12:00:00Z";
 const changeRequest = (f: Flag) =>
-  json(202, {
+  json(202, "ChangeRequest", {
     id: "0190c3c0-0000-7000-8000-0000000000ba", kind: "archive", project: "shop", flag: f.key, environment: null,
     status: "pending", comment: "", base_revision: null, base_value: { archived: false }, proposed_value: { archived: true },
     required_approvals: 2, requested_by: { id: "0190c3c0-0000-7000-8000-0000000000bb", email: "admin@example.com" },
@@ -170,9 +170,9 @@ const changeRequest = (f: Flag) =>
 it("archives a flag, which then can't be edited until restored", async () => {
   const f = aFlag({ values: { staging: true }, revisions: { staging: 1 } });
   const s = flagPage(f, {
-    "GET /api/v1/projects/:project": () => json(200, unprotected),
-    "POST /api/v1/projects/:project/flags/:flag/archive": () => json(200, { ...f, archived_at: archivedAt }),
-    "POST /api/v1/projects/:project/flags/:flag/restore": () => json(200, { ...f, archived_at: null }),
+    "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", unprotected),
+    "POST /api/v1/projects/:project/flags/:flag/archive": () => json(200, "Flag", { ...f, archived_at: archivedAt }),
+    "POST /api/v1/projects/:project/flags/:flag/restore": () => json(200, "Flag", { ...f, archived_at: null }),
   });
 
   await userEvent.click(await screen.findByRole("button", { name: /^archive/i }));
@@ -198,9 +198,9 @@ it("requests archiving when the project has a protected environment", async () =
 it("deletes an archived flag after confirming, and returns to the flag list", async () => {
   const f = aFlag({ archived_at: archivedAt, values: { staging: true }, revisions: { staging: 1 } });
   const s = flagPage(f, {
-    "GET /api/v1/projects/:project": () => json(200, unprotected),
+    "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", unprotected),
     "DELETE /api/v1/projects/:project/flags/:flag": () => new Response(null, { status: 204 }),
-    "GET /api/v1/projects/:project/flags": () => json(200, { items: [], next_cursor: null }),
+    "GET /api/v1/projects/:project/flags": () => json(200, "FlagPage", { items: [], next_cursor: null }),
   });
 
   expect(await screen.findByText(/archived/i, { selector: ".badge" })).toBeTruthy();
@@ -237,8 +237,8 @@ it("shows the flag's history from the audit log, newest first, and refreshes it 
   const override = anEvent({ action: "flag.value.updated", environment: "prod", before: false, after: true, emergency: true, reason: "Incident 42" });
   const s = flagPage(f, {
     "GET /api/v1/audit": [
-      () => json(200, { items: [override, flippedBack, flipped, created], next_cursor: null }),
-      () => json(200, { items: [anEvent({ action: "flag.value.updated", environment: "staging", before: false, after: true }), override, flippedBack, flipped, created], next_cursor: null }),
+      () => json(200, "AuditEventPage", { items: [override, flippedBack, flipped, created], next_cursor: null }),
+      () => json(200, "AuditEventPage", { items: [anEvent({ action: "flag.value.updated", environment: "staging", before: false, after: true }), override, flippedBack, flipped, created], next_cursor: null }),
     ],
     "PUT /api/v1/projects/:project/flags/:flag/values/:env": ({ body }) => valueOf(f, "staging", body.value, 3),
   });
@@ -257,4 +257,44 @@ it("shows the flag's history from the audit log, newest first, and refreshes it 
   await userEvent.click(within(c).getByRole("button", { name: /save/i }));
   await within(c).findByText(/saved/i);
   await waitFor(() => expect(lines()).toHaveLength(5));
+});
+
+it("shows an earlier flag's history by its own values and marks it as earlier", async () => {
+  const f = aFlag({ key: "limit", type: "boolean", values: { staging: true, prod: true }, revisions: { staging: 1, prod: 1 } });
+  const old = "0190c3c0-0000-7000-8000-00000000eeee";
+  flagPage(f, {
+    "GET /api/v1/audit": () =>
+      json(200, "AuditEventPage", {
+        items: [
+          anEvent({ action: "flag.created", target: { type: "flag", id: f.id } }),
+          anEvent({ action: "flag.deleted", target: { type: "flag", id: old } }),
+          anEvent({ action: "flag.value.updated", environment: "staging", before: 5, after: 10, target: { type: "flag", id: old } }),
+        ],
+        next_cursor: null,
+      }),
+  });
+
+  const history = await screen.findByRole("list", { name: /history/i });
+  const lines = within(history).getAllByRole("listitem").map((li) => li.textContent);
+  expect(lines[0]).not.toMatch(/earlier flag/i);
+  expect(lines[1]).toMatch(/deleted the flag.*earlier flag with this key/i);
+  expect(lines[2]).toMatch(/changed Staging from 5 to 10.*earlier flag with this key/i);
+});
+
+it("accepts only JSON number syntax for a number value", async () => {
+  const limit = aFlag({ key: "limit", type: "number", values: { staging: 50, prod: 50 }, revisions: { staging: 1, prod: 1 } });
+  flagPage(limit);
+
+  const c = await card("Staging");
+  const box = within(c).getByRole("textbox", { name: /value/i });
+  for (const bad of ["0x1F", "1_000", " ", "1e", "+5"]) {
+    await userEvent.clear(box);
+    await userEvent.type(box, bad);
+    expect((within(c).getByRole("button", { name: /save/i }) as HTMLButtonElement).disabled, bad).toBe(true);
+  }
+  for (const good of ["-2.5", "1e3", "0"]) {
+    await userEvent.clear(box);
+    await userEvent.type(box, good);
+    expect((within(c).getByRole("button", { name: /save/i }) as HTMLButtonElement).disabled, good).toBe(false);
+  }
 });

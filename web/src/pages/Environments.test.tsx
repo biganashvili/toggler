@@ -12,11 +12,11 @@ afterEach(cleanup);
 function project(user: User, envs: Environment[]) {
   const s = scripted({
     ...signedIn(user),
-    "GET /api/v1/projects/:project": () => json(200, { ...aProject(), environments: envs }),
+    "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", { ...aProject(), environments: envs }),
     "POST /api/v1/projects/:project/environments": ({ body }) => {
       const e = anEnv({ key: body.key, name: body.name ?? body.key, sort_order: envs.length + 1 });
       envs.push(e);
-      return json(201, e);
+      return json(201, "Environment", e);
     },
     "PATCH /api/v1/projects/:project/environments/:env": ({ params, body }) => {
       const e = envs.find((x) => x.key === params.env)!;
@@ -27,7 +27,7 @@ function project(user: User, envs: Environment[]) {
         rest.forEach((x, i) => (x.sort_order = i + 1));
       }
       Object.assign(e, { name: body.name ?? e.name, protected: body.protected ?? e.protected, required_approvals: body.required_approvals ?? e.required_approvals });
-      return json(200, e);
+      return json(200, "Environment", e);
     },
   });
   renderApp(s.api, "/projects/shop/environments");
@@ -131,4 +131,17 @@ it("shows members the protection without the controls", async () => {
   await screen.findByRole("heading", { name: "Production" });
   expect(screen.queryByRole("checkbox", { name: /protected/i })).toBeNull();
   expect(screen.queryByRole("button", { name: /save protection/i })).toBeNull();
+});
+
+it("moves by list position, even if sort orders have gaps", async () => {
+  const s = project(member, [
+    anEnv({ key: "dev", name: "Development", sort_order: 10 }),
+    anEnv({ key: "prod", name: "Production", sort_order: 30 }),
+  ]);
+
+  const prod = (await screen.findByRole("heading", { name: "Production" })).closest("li")!;
+  await userEvent.click(within(prod).getByRole("button", { name: /^move .+ up$/i }));
+
+  await waitFor(() => expect(s.callsTo("PATCH /api/v1/projects/:project/environments/:env")).toHaveLength(1));
+  expect(s.callsTo("PATCH /api/v1/projects/:project/environments/:env")[0]!.body).toEqual({ position: 1 });
 });

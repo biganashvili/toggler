@@ -10,7 +10,7 @@ const shop = {
   // Listed out of order: the page orders columns by sort_order.
   environments: [anEnv({ key: "prod", name: "Production", sort_order: 2 }), anEnv({ key: "staging", name: "Staging", sort_order: 1 })],
 };
-const flags = (items: Flag[], next: string | null = null) => json(200, { items, next_cursor: next });
+const flags = (items: Flag[], next: string | null = null) => json(200, "FlagPage", { items, next_cursor: next });
 const checkout = aFlag({ key: "new-checkout", name: "New checkout", values: { staging: true, prod: false }, revisions: { staging: 2, prod: 1 } });
 const banner = aFlag({ key: "banner", name: "Banner", type: "string", values: { staging: "Hi", prod: "Hello" } });
 const limits = aFlag({ key: "limits", name: "Limits", type: "object", values: { staging: { seats: 5 }, prod: { seats: 10 } } });
@@ -18,10 +18,10 @@ const limits = aFlag({ key: "limits", name: "Limits", type: "object", values: { 
 function routes(list: (q: URLSearchParams) => Response | Promise<Response>) {
   return scripted({
     ...signedIn(),
-    "GET /api/v1/projects/:project": () => json(200, shop),
+    "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", shop),
     "GET /api/v1/projects/:project/flags": ({ query }) => list(query),
     "POST /api/v1/projects/:project/flags": ({ body }) =>
-      json(201, aFlag({ key: body.key, name: body.name ?? body.key, type: body.type, values: { staging: body.value, prod: body.value } })),
+      json(201, "Flag", aFlag({ key: body.key, name: body.name ?? body.key, type: body.type, values: { staging: body.value, prod: body.value } })),
   });
 }
 
@@ -124,7 +124,7 @@ it("won't create a flag whose initial value doesn't fit its type", async () => {
 it("shows why the server refused a new flag", async () => {
   const s = scripted({
     ...signedIn(),
-    "GET /api/v1/projects/:project": () => json(200, shop),
+    "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", shop),
     "GET /api/v1/projects/:project/flags": () => flags([]),
     "POST /api/v1/projects/:project/flags": () => problem(409, 'a flag with key "banner" already exists'),
   });
@@ -136,4 +136,17 @@ it("shows why the server refused a new flag", async () => {
   await userEvent.click(screen.getByRole("button", { name: /create flag/i }));
 
   expect((await screen.findByRole("alert")).textContent).toMatch(/already exists/);
+});
+
+it("explains that flags need an environment first", async () => {
+  const s = scripted({
+    ...signedIn(),
+    "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", { ...aProject(), environments: [] }),
+    "GET /api/v1/projects/:project/flags": () => flags([]),
+  });
+  renderApp(s.api, "/projects/shop");
+
+  const link = await screen.findByRole("link", { name: /create an environment/i });
+  expect(link.getAttribute("href")).toBe("/projects/shop/environments");
+  expect(screen.queryByRole("button", { name: /create flag/i })).toBeNull();
 });

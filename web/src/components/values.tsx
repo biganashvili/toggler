@@ -1,8 +1,8 @@
-import type { components } from "../api/schema";
+import type { FlagType } from "../api/client";
 
-export type FlagType = components["schemas"]["FlagType"];
+export type { FlagType };
 
-/** A value being edited: the text in its editor ("true"/"false" for booleans). */
+/** Editor text parsed as a value: the value, or why it isn't one. */
 export type Parsed = { ok: true; value: unknown } | { ok: false; error: string };
 
 /** The editor text for a value of type t. */
@@ -19,6 +19,8 @@ export function toText(t: FlagType, value: unknown): string {
   }
 }
 
+const JSON_NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
+
 /** Parses editor text as a value of type t, as the server will check it. */
 export function parseValue(t: FlagType, text: string): Parsed {
   switch (t) {
@@ -27,8 +29,10 @@ export function parseValue(t: FlagType, text: string): Parsed {
     case "string":
       return { ok: true, value: text };
     case "number": {
-      const n = Number(text.trim());
-      if (text.trim() === "" || !Number.isFinite(n)) return { ok: false, error: "Enter a number, such as 50 or 2.5." };
+      // JSON's number syntax, as the server reads it: no hex, no 1_000.
+      const t = text.trim();
+      const n = Number(t);
+      if (!JSON_NUMBER.test(t) || !Number.isFinite(n)) return { ok: false, error: "Enter a number, such as 50, -2.5 or 1e3." };
       return { ok: true, value: n };
     }
     case "object": {

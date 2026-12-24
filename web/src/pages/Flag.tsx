@@ -1,14 +1,12 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { problemMessage, type Flag } from "../api/client";
-import type { components } from "../api/schema";
+import { problemMessage, type AuditEvent, type Environment, type Flag, type FlagValue } from "../api/client";
+import { approvals } from "../components/text";
 import { parseValue, showValue, toText, ValueEditor } from "../components/values";
-import { ErrorText, useLoad, usePaged, useSession, useSubmit } from "../session";
+import { ErrorText, useLoad, usePaged, useSubmit } from "../load";
+import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
 
-type Environment = components["schemas"]["Environment"];
-type FlagValue = components["schemas"]["FlagValue"];
-type AuditEvent = components["schemas"]["AuditEvent"];
 
 /** One flag: its value in each environment, its lifecycle and history. */
 export function FlagPage() {
@@ -143,8 +141,7 @@ function ValueCard({ flag, env, onChanged }: { flag: Flag; env: Environment; onC
         body: { value: parsed.value, expected_revision: base.revision, ...(env.protected && comment && { comment }) },
       });
       if (r.response.status === 202) {
-        const n = env.required_approvals;
-        setNotice({ kind: "status", text: `Change request created. It applies once it has ${n} ${n === 1 ? "approval" : "approvals"}.` });
+        setNotice({ kind: "status", text: `Change request created. It applies once it has ${approvals(env.required_approvals)}.` });
         setDraft(toText(flag.type, base.value));
         setComment("");
         onChanged();
@@ -176,7 +173,7 @@ function ValueCard({ flag, env, onChanged }: { flag: Flag; env: Environment; onC
       <h3>{env.name}</h3>
       {env.protected && (
         <p className="muted">
-          Protected: changes need {env.required_approvals} {env.required_approvals === 1 ? "approval" : "approvals"}.
+          Protected: changes need {approvals(env.required_approvals)}.
         </p>
       )}
       <ValueEditor type={flag.type} label="Value" text={draft} onText={setDraft} disabled={archived || busy} />
@@ -215,7 +212,8 @@ function History({ flag, changes }: { flag: Flag; changes: number }) {
           {list.items.map((e) => (
             <li key={e.id}>
               <time dateTime={e.created_at}>{new Date(e.created_at).toLocaleString()}</time>{" "}
-              <strong>{e.actor.display}</strong> {describe(e, flag, envName)}
+              <strong>{e.actor.display}</strong> {describe(e, envName)}
+              {e.target.id !== flag.id && <span className="muted"> (an earlier flag with this key)</span>}
               {e.emergency && <span className="badge danger">emergency: {e.reason}</span>}
             </li>
           ))}
@@ -230,13 +228,16 @@ function History({ flag, changes }: { flag: Flag; changes: number }) {
   );
 }
 
-/** What an event did, in words. */
-function describe(e: AuditEvent, flag: Flag, envName: (key: string | null) => string): string {
+/**
+ * What an event did, in words. Values show by their own JSON type: the
+ * history can include an earlier flag with this key and another type.
+ */
+function describe(e: AuditEvent, envName: (key: string | null) => string): string {
   switch (e.action) {
     case "flag.created":
       return "created the flag";
     case "flag.value.updated":
-      return `changed ${envName(e.environment)} from ${showValue(flag.type, e.before)} to ${showValue(flag.type, e.after)}`;
+      return `changed ${envName(e.environment)} from ${showValue(undefined, e.before)} to ${showValue(undefined, e.after)}`;
     case "flag.updated":
       return "edited the name or description";
     case "flag.archived":
