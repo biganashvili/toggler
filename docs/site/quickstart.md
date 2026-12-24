@@ -27,7 +27,7 @@ You can do this in the browser or in the terminal. Pick one.
 3. On the **Environments** tab, create an environment with the key `dev`.
 4. On the **Flags** tab, create a flag with the key `new-checkout`. Leave the type as **Boolean** and the initial value off.
 5. On the **SDK keys** tab, choose **Create key**, then **Copy as export line**. The key is shown only once.
-6. Paste the line into your terminal, then set `SDK_KEY=$TOGGLER_SDK_KEY`.
+6. Paste the line into your terminal and run it.
 
 ### In the terminal
 
@@ -47,8 +47,8 @@ api() { curl -fsS -b cookies.txt -H 'Content-Type: application/json' "$@"; }
 api localhost:8080/api/v1/projects -d '{"key":"shop"}'
 api localhost:8080/api/v1/projects/shop/environments -d '{"key":"dev"}'
 api localhost:8080/api/v1/projects/shop/flags -d '{"key":"new-checkout","type":"boolean","value":false}'
-SDK_KEY=$(api -X POST localhost:8080/api/v1/projects/shop/environments/dev/sdk-keys | sed -E 's/.*"key":"([^"]+)".*/\1/')
-echo "$SDK_KEY"
+export TOGGLER_SDK_KEY=$(api -X POST localhost:8080/api/v1/projects/shop/environments/dev/sdk-keys | sed -E 's/.*"key":"([^"]+)".*/\1/')
+echo "$TOGGLER_SDK_KEY"
 ```
 
 The SDK key starts with `ffs_` and is shown only once.
@@ -56,7 +56,7 @@ The SDK key starts with `ffs_` and is shown only once.
 ## 3. Read the flag
 
 ```sh
-curl -fsS localhost:8080/sdk/v1/flags -H "Authorization: Bearer $SDK_KEY"
+curl -fsS localhost:8080/sdk/v1/flags -H "Authorization: Bearer $TOGGLER_SDK_KEY"
 ```
 
 ```json
@@ -70,7 +70,7 @@ That's your first flag.
 Open a stream in the terminal. It prints the flags now, and again after every change:
 
 ```shell
-curl -N localhost:8080/sdk/v1/stream -H "Authorization: Bearer $SDK_KEY"
+curl -N localhost:8080/sdk/v1/stream -H "Authorization: Bearer $TOGGLER_SDK_KEY"
 ```
 
 Leave it running. Turn the flag on in the browser: open `new-checkout`, switch the `dev` value, and choose **Save**. Or, if you used the terminal, run this in the same shell after stopping the stream with Ctrl-C:

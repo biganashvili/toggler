@@ -23,7 +23,7 @@ trap cleanup EXIT
 # blocks FILE [N]: the file's ```sh blocks, or only the Nth.
 blocks() { awk -v want="${2:-0}" '/^```sh$/{p=1;n++;next} /^```$/{p=0} p&&(!want||n==want)' "$1"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
-served() { curl -fsS localhost:8080/sdk/v1/flags -H "Authorization: Bearer $SDK_KEY"; }
+served() { curl -fsS localhost:8080/sdk/v1/flags -H "Authorization: Bearer $TOGGLER_SDK_KEY"; }
 expect() { # expect VALUE: new-checkout is served as VALUE within 5s
   for _ in $(seq 25); do
     if served | grep -q "\"new-checkout\":{\"type\":\"boolean\",\"value\":$1}"; then return; fi
@@ -56,12 +56,16 @@ echo "== streaming through the proxies"
 for proxy in nginx:8081 traefik:8082; do
   name=${proxy%:*} at=localhost:${proxy#*:}
   proxied() { curl -sS -H "Host: toggler.example.com" "$@"; }
-  for _ in $(seq 60); do
-    [ "$(proxied -o /dev/null -w '%{http_code}' "$at/readyz" 2>/dev/null)" = 200 ] && break
-    sleep 1
+  # Ready once both copies are: requests alternate between the two.
+  ready=0
+  for _ in $(seq 120); do
+    if [ "$(proxied -o /dev/null -w '%{http_code}' "$at/readyz" 2>/dev/null)" = 200 ]; then ready=$((ready + 1)); else ready=0; fi
+    [ $ready -ge 6 ] && break
+    sleep 0.5
   done
+  [ $ready -ge 6 ] || fail "$name: the copies behind it never got ready"
   # The event must arrive while the stream is still open: -m ends it.
-  got=$(proxied -N -m 3 "$at/sdk/v1/stream" -H "Authorization: Bearer $SDK_KEY" 2>/dev/null || true)
+  got=$(proxied -N -m 3 "$at/sdk/v1/stream" -H "Authorization: Bearer $TOGGLER_SDK_KEY" 2>/dev/null || true)
   [[ $got == *"event: snapshot"* ]] || fail "$name: no snapshot on the stream, got: $got"
   code=$(proxied -o /dev/null -w '%{http_code}' "$at/metrics")
   [ "$code" = 404 ] || fail "$name: /metrics answered $code, not 404"

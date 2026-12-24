@@ -8,6 +8,8 @@ export default defineConfig({
   description: "The simplest self-hosted feature flag service.",
   base: "/toggler/",
   cleanUrls: true,
+  // The API pages' heading is a template, which can't be their title.
+  transformPageData: (page) => (page.params?.title ? { title: page.params.title } : undefined),
   srcExclude: ["README.md"],
   // The quickstart's own server; everything else must resolve.
   ignoreDeadLinks: [/^http:\/\/localhost/],

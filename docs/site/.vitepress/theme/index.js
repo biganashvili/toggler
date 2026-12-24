@@ -1,12 +1,12 @@
 import DefaultTheme from "vitepress/theme";
 import { theme, useOpenapi } from "vitepress-openapi/client";
 import "vitepress-openapi/dist/style.css";
-import spec from "../openapi.json";
 
 export default {
   extends: DefaultTheme,
   enhanceApp({ app }) {
-    useOpenapi({ spec });
+    // No playground: there is no public install to send requests to.
+    useOpenapi({ config: { operation: { hiddenSlots: ["playground"] } } });
     theme.enhanceApp({ app });
   },
 };
