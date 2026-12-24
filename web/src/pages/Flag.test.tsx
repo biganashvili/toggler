@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import { aFlag, anEnv, anEvent, aProject, json, problem, renderApp, scripted, signedIn, type Flag } from "../test/scripted";
+import { aFlag, anEnv, anEvent, aProject, json, member, problem, renderApp, scripted, signedIn, type Flag } from "../test/scripted";
 
 afterEach(cleanup);
 
@@ -22,6 +22,7 @@ function flagPage(f: Flag, routes: Parameters<typeof scripted>[0] = {}) {
     "GET /api/v1/projects/:project/flags/:flag": () => json(200, "Flag", f),
     "GET /api/v1/audit": () => json(200, "AuditEventPage", { items: [], next_cursor: null }),
     "GET /api/v1/projects/:project/flags/:flag/usage": () => json(200, "FlagUsage", noUsage),
+    "GET /api/v1/change-requests": () => json(200, "ChangeRequestPage", { items: [], next_cursor: null }),
     ...routes,
   });
   renderApp(s.api, `/projects/shop/flags/${f.key}`);
@@ -153,7 +154,9 @@ it("in a protected environment, requests the change with a comment", async () =>
   await userEvent.type(within(c).getByLabelText(/comment/i), "Launch day");
   await userEvent.click(within(c).getByRole("button", { name: /request change/i }));
 
-  expect((await within(c).findByRole("status")).textContent).toMatch(/change request.*2 approvals/i);
+  const status = await within(c).findByRole("status");
+  expect(status.textContent).toMatch(/protected, so nothing changed yet: a change request was created.*2 approvals/i);
+  expect(within(status).getByRole("link", { name: "View request" }).getAttribute("href")).toBe("/changes/0190c3c0-0000-7000-8000-0000000000aa");
   expect(puts(s)[0]).toMatchObject({ params: { env: "prod" }, body: { value: true, expected_revision: 7, comment: "Launch day" } });
   // Nothing applied yet: the editor shows the served value again.
   expect((within(c).getByRole("switch") as HTMLInputElement).checked).toBe(false);
@@ -353,4 +356,86 @@ it("marks a flag stale after 30 days without evaluations", async () => {
 
   await screen.findByRole("heading", { name: "new-checkout" });
   expect(screen.getByText("Stale").getAttribute("title")).toMatch(/30 days/);
+});
+
+const aRequest = (f: Flag, o: Record<string, unknown> = {}) => ({
+  id: "0190c3c0-0000-7000-8000-0000000000ca", kind: "set_value" as const, project: "shop", flag: f.key, environment: "prod" as string | null,
+  status: "pending" as const, comment: "", base_revision: 7, base_value: false, proposed_value: true, required_approvals: 2,
+  requested_by: { id: "0190c3c0-0000-7000-8000-0000000000cb", email: "dana@example.com" },
+  reviews: [] as never[], created_at: T, expires_at: "2027-01-07T11:00:00Z", applied_at: null, applied_by: null, ...o,
+});
+
+it("lists the flag's pending requests by environment, linking to each", async () => {
+  const f = aFlag({ values: { staging: false, prod: false }, revisions: { staging: 1, prod: 7 } });
+  const other = aFlag({ key: "other" });
+  flagPage(f, {
+    "GET /api/v1/change-requests": ({ query }) =>
+      query.get("project") === "shop" && query.get("status") === "pending"
+        ? json(200, "ChangeRequestPage", {
+            items: [aRequest(f), aRequest(other, { id: "0190c3c0-0000-7000-8000-0000000000cc" }),
+              aRequest(f, { id: "0190c3c0-0000-7000-8000-0000000000cd", kind: "archive", environment: null, base_revision: null, base_value: { archived: false }, proposed_value: { archived: true } })],
+            next_cursor: null,
+          })
+        : problem(400, "unexpected query"),
+  });
+
+  const pending = within(await card("Production")).getByRole("region", { name: "Pending changes" });
+  expect(pending.textContent).toMatch(/1 pending change.*Off → On.*dana@example.com, 0 of 2 approvals/);
+  expect(within(pending).getByRole("link").getAttribute("href")).toBe("/changes/0190c3c0-0000-7000-8000-0000000000ca");
+  expect(within(await card("Staging")).queryByRole("region", { name: "Pending changes" })).toBeNull();
+  // The archive request covers the whole flag, so it shows by the lifecycle buttons.
+  const all = screen.getAllByRole("region", { name: "Pending changes" });
+  expect(all.some((r) => /Archive the flag/.test(r.textContent ?? ""))).toBe(true);
+});
+
+it("lets an admin override a protected value in an emergency, with a reason", async () => {
+  const f = aFlag({ values: { staging: false, prod: false }, revisions: { staging: 1, prod: 7 } });
+  const s = flagPage(f, {
+    "PUT /api/v1/projects/:project/flags/:flag/values/:env": ({ body }) => valueOf(f, "prod", body.value, 8),
+  });
+
+  const c = await card("Production");
+  expect(within(c).getByRole("button", { name: "Emergency override…" })).toHaveProperty("disabled", true); // nothing to change yet
+  await userEvent.click(within(c).getByRole("switch"));
+  await userEvent.click(within(c).getByRole("button", { name: "Emergency override…" }));
+
+  const dialog = within(c).getByRole("dialog", { name: "Emergency override in Production" });
+  expect(dialog.textContent).toMatch(/Set new-checkout to On in Production now, without approval\?/);
+  expect(dialog.textContent).toMatch(/recorded as an emergency/);
+  const go = within(dialog).getByRole("button", { name: "Override now" });
+  expect(go).toHaveProperty("disabled", true); // the reason is required
+  await userEvent.type(within(dialog).getByLabelText(/reason/i), "   ");
+  expect(go).toHaveProperty("disabled", true);
+  await userEvent.type(within(dialog).getByLabelText(/reason/i), "checkout is down");
+  await userEvent.click(go);
+
+  expect((await within(c).findByRole("status")).textContent).toMatch(/Overridden/);
+  expect(within(c).queryByRole("dialog")).toBeNull();
+  expect(puts(s)[0]).toMatchObject({
+    params: { env: "prod" },
+    query: expect.any(URLSearchParams),
+    body: { value: true, expected_revision: 7, reason: "checkout is down" },
+  });
+  expect(puts(s)[0]!.query.get("emergency")).toBe("true");
+  expect((within(c).getByRole("switch") as HTMLInputElement).checked).toBe(true);
+});
+
+it("offers the emergency override to admins only, and only where protected", async () => {
+  const f = aFlag({ values: { staging: false, prod: false }, revisions: { staging: 1, prod: 7 } });
+  flagPage(f);
+  expect(within(await card("Staging")).queryByRole("button", { name: /emergency/i })).toBeNull();
+  cleanup();
+
+  const s = scripted({
+    ...signedIn(member),
+    "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", shop),
+    "GET /api/v1/projects/:project/flags/:flag": () => json(200, "Flag", f),
+    "GET /api/v1/audit": () => json(200, "AuditEventPage", { items: [], next_cursor: null }),
+    "GET /api/v1/projects/:project/flags/:flag/usage": () => json(200, "FlagUsage", noUsage),
+    "GET /api/v1/change-requests": () => json(200, "ChangeRequestPage", { items: [], next_cursor: null }),
+  });
+  renderApp(s.api, `/projects/shop/flags/${f.key}`);
+  const c = await card("Production");
+  expect(within(c).getByRole("button", { name: /request change/i })).toBeTruthy();
+  expect(within(c).queryByRole("button", { name: /emergency/i })).toBeNull();
 });

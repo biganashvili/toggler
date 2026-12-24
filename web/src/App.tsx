@@ -7,6 +7,7 @@ import { LicenseBanner, LicensePage } from "./pages/License";
 import { EnvironmentsPage } from "./pages/Environments";
 import { SDKKeysPage } from "./pages/SDKKeys";
 import { TokensPage } from "./pages/Tokens";
+import { ChangePage, ChangesPage } from "./pages/Changes";
 import { UsersPage } from "./pages/Users";
 import { ProjectLayout } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
@@ -262,6 +263,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
         <header>
           <Link to="/projects" className="brand">Toggler</Link>
           <span className="spacer" />
+          <NavLink to="/changes">Changes</NavLink>
           {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
           <NavLink to="/tokens">API tokens</NavLink>
           <Link to="/license">License</Link>
@@ -280,6 +282,8 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
               <Route path="sdk-keys" element={<SDKKeysPage />} />
               <Route path="flags/:flag" element={<FlagPage />} />
             </Route>
+            <Route path="/changes" element={<ChangesPage />} />
+            <Route path="/changes/:id" element={<ChangePage />} />
             <Route path="/users" element={<UsersPage />} />
             <Route path="/tokens" element={<TokensPage />} />
             <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
