@@ -16,3 +16,35 @@ button { font: inherit; padding: 0.5rem 1rem; cursor: pointer; }
 .shell header { display: flex; align-items: center; gap: 1rem; padding: 0.75rem 1.5rem; border-bottom: 1px solid var(--border); }
 .shell .spacer { flex: 1; }
 .shell main { padding: 1.5rem; }
+.shell header .brand { font-weight: 700; text-decoration: none; color: inherit; }
+.page { display: grid; gap: 1rem; max-width: 72rem; }
+.page h1 { margin: 0; }
+.card h2, .card h3 { margin: 0; font-size: 1.1rem; }
+.muted { opacity: 0.7; }
+.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.tabs { display: flex; gap: 1rem; border-bottom: 1px solid var(--border); }
+.tabs a { padding: 0.5rem 0; text-decoration: none; color: inherit; border-bottom: 2px solid transparent; }
+.tabs a.active { border-bottom-color: currentColor; font-weight: 600; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
+.toolbar input[type="search"] { min-width: 18rem; }
+label.inline, form.inline { display: inline-flex; align-items: center; gap: 0.5rem; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.row .spacer { flex: 1; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+td .muted { display: block; font-size: 0.85rem; }
+td.value { font-family: ui-monospace, monospace; font-size: 0.9rem; max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.values { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1rem; }
+.values .card { width: auto; padding: 1rem; }
+.envs .card, .page > .card, .page form.card { width: auto; max-width: 40rem; padding: 1rem; }
+.protection { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
+textarea { font: 0.9rem ui-monospace, monospace; padding: 0.5rem; border: 1px solid var(--border); border-radius: 0.25rem; }
+.switch { display: inline-flex; flex-direction: row; align-items: center; gap: 0.5rem; }
+.hint { font-size: 0.85rem; }
+.badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 1rem; border: 1px solid var(--border); font-size: 0.8rem; margin-left: 0.5rem; }
+.badge.danger, button.danger { color: var(--danger); border-color: var(--danger); }
+.lifecycle { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.flag header { display: grid; gap: 0.25rem; }
+.flag header h2, .flag header p { margin: 0; }
+.history ol li { padding: 0.25rem 0; border-bottom: 1px solid var(--border); }
+.history time { opacity: 0.7; font-size: 0.85rem; margin-right: 0.5rem; }

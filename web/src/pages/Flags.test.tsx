@@ -7,14 +7,15 @@ afterEach(cleanup);
 
 const shop = {
   ...aProject(),
-  environments: [anEnv({ key: "staging", name: "Staging", sort_order: 1 }), anEnv({ key: "prod", name: "Production", sort_order: 2 })],
+  // Listed out of order: the page orders columns by sort_order.
+  environments: [anEnv({ key: "prod", name: "Production", sort_order: 2 }), anEnv({ key: "staging", name: "Staging", sort_order: 1 })],
 };
 const flags = (items: Flag[], next: string | null = null) => json(200, { items, next_cursor: next });
 const checkout = aFlag({ key: "new-checkout", name: "New checkout", values: { staging: true, prod: false }, revisions: { staging: 2, prod: 1 } });
 const banner = aFlag({ key: "banner", name: "Banner", type: "string", values: { staging: "Hi", prod: "Hello" } });
 const limits = aFlag({ key: "limits", name: "Limits", type: "object", values: { staging: { seats: 5 }, prod: { seats: 10 } } });
 
-function routes(list: (q: URLSearchParams) => Response) {
+function routes(list: (q: URLSearchParams) => Response | Promise<Response>) {
   return scripted({
     ...signedIn(),
     "GET /api/v1/projects/:project": () => json(200, shop),
@@ -54,6 +55,21 @@ it("searches by key or name on the server", async () => {
   await screen.findByRole("link", { name: "new-checkout" });
   expect(screen.queryByRole("link", { name: "banner" })).toBeNull();
   expect(s.callsTo("GET /api/v1/projects/:project/flags").at(-1)!.query.get("search")).toBe("check");
+});
+
+it("shows the latest search's answer even when an earlier one arrives last", async () => {
+  const later = (ms: number, r: Response) => new Promise<Response>((done) => setTimeout(() => done(r), ms));
+  const s = routes((q) =>
+    q.get("search") === "c" ? later(100, flags([banner, checkout])) : flags(q.get("search") ? [checkout] : [banner, checkout]),
+  );
+  renderApp(s.api, "/projects/shop");
+
+  await screen.findByRole("link", { name: "banner" });
+  await userEvent.type(screen.getByRole("searchbox", { name: /search/i }), "ch");
+  await screen.findByRole("link", { name: "new-checkout" });
+  await new Promise((r) => setTimeout(r, 150)); // the answer for "c" has landed by now
+
+  expect(screen.queryByRole("link", { name: "banner" })).toBeNull();
 });
 
 it("shows archived flags instead when asked", async () => {

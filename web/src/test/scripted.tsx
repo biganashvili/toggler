@@ -9,6 +9,7 @@ export type Flag = Schemas["Flag"];
 export type Environment = Schemas["Environment"];
 export type Project = Schemas["Project"];
 export type User = Schemas["User"];
+export type AuditEvent = Schemas["AuditEvent"];
 
 /** A request the fake received: route params, query, and its JSON body. */
 export type Received = { params: Record<string, string>; query: URLSearchParams; body: any };
@@ -97,6 +98,12 @@ export const anEnv = (o: Partial<Environment> = {}): Environment => ({
 export const aFlag = (o: Partial<Flag> = {}): Flag => ({
   id: id(), key: "new-checkout", name: "New checkout", description: "", type: "boolean",
   values: { prod: false }, revisions: { prod: 1 }, created_at: T0, archived_at: null, ...o,
+});
+
+export const anEvent = (o: Partial<AuditEvent> = {}): AuditEvent => ({
+  id: id(), created_at: T0, actor: { type: "user", id: admin.id, display: admin.email }, action: "flag.created",
+  target: { type: "flag", id: id() }, project: "shop", environment: null, before: null, after: null,
+  emergency: false, reason: null, ...o,
 });
 
 /** Signed in as user. */
