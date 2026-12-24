@@ -54,6 +54,7 @@ type Store struct {
 	current atomic.Pointer[state]
 	write   sync.Mutex // serializes writers; readers never lock
 	subs    subscribers
+	expiry  *time.Timer // wakes streams when the next key expires; held with write
 }
 
 // NewStore returns an empty Store; call Load before serving.
@@ -175,7 +176,36 @@ func (s *Store) ReloadKeys(ctx context.Context) error {
 	old := s.current.Load()
 	s.current.Store(&state{snapshots: old.snapshots, keys: keys})
 	s.wake(nil) // a stream whose key is gone must end
+	s.wakeAtNextExpiry(keys)
 	return nil
+}
+
+// wakeAtNextExpiry wakes every stream when the next of keys to expire
+// does, so a stream on a rotated key ends at its expires_at rather than at
+// its next heartbeat, then waits for the one after. Holds s.write.
+func (s *Store) wakeAtNextExpiry(keys map[sdkkeys.KeyHash]keyEntry) {
+	if s.expiry != nil {
+		s.expiry.Stop()
+		s.expiry = nil
+	}
+	now := time.Now()
+	var next *time.Time
+	for _, k := range keys {
+		if k.expiresAt != nil && k.expiresAt.After(now) && (next == nil || k.expiresAt.Before(*next)) {
+			next = k.expiresAt
+		}
+	}
+	if next == nil {
+		return
+	}
+	// An expired key stays in memory until the next reload; Lookup refuses
+	// it by time, which is all a woken stream checks.
+	s.expiry = time.AfterFunc(time.Until(*next), func() {
+		s.wake(nil)
+		s.write.Lock()
+		defer s.write.Unlock()
+		s.wakeAtNextExpiry(s.current.Load().keys)
+	})
 }
 
 // swap builds the next state from the current one and stores it.

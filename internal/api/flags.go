@@ -3,14 +3,17 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/flags"
 	"github.com/biganashvili/toggler/internal/paging"
+	"github.com/biganashvili/toggler/internal/sdkkeys"
 	"github.com/google/uuid"
 )
 
@@ -149,6 +152,45 @@ func (h *Handler) createSDKKey(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store") // the plain key is in the body
 	writeJSON(w, http.StatusCreated, k)
+}
+
+func (h *Handler) listSDKKeys(w http.ResponseWriter, r *http.Request) {
+	keys, err := h.sdkKeys.List(r.Context(), r.PathValue("project"), r.PathValue("env"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": keys})
+}
+
+func (h *Handler) rotateSDKKey(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, apperr.NotFound("SDK key"))
+		return
+	}
+	// The body is optional: {"expires_in": seconds the old key keeps working}.
+	in := struct {
+		ExpiresIn *int64 `json:"expires_in"`
+	}{}
+	if r.ContentLength != 0 && !h.decode(w, r, &in) {
+		return
+	}
+	changeover := sdkkeys.DefaultChangeover
+	if in.ExpiresIn != nil {
+		if *in.ExpiresIn < 0 || *in.ExpiresIn > int64(sdkkeys.MaxChangeover.Seconds()) {
+			h.fail(w, r, apperr.Invalid("expires_in", fmt.Sprintf("must be between 0 and %d seconds", int64(sdkkeys.MaxChangeover.Seconds()))))
+			return
+		}
+		changeover = time.Duration(*in.ExpiresIn) * time.Second
+	}
+	rot, err := h.sdkKeys.Rotate(r.Context(), actor(r), r.PathValue("project"), r.PathValue("env"), id, changeover)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store") // the plain key is in the body
+	writeJSON(w, http.StatusCreated, rot)
 }
 
 func (h *Handler) revokeSDKKey(w http.ResponseWriter, r *http.Request) {

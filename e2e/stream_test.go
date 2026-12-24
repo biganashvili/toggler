@@ -280,20 +280,18 @@ func TestAStreamRejectsBadKeysAndEndsWhenItsKeyIsRevoked(t *testing.T) {
 }
 
 func TestAStreamEndsWhenItsKeyExpiresEvenWithNoChanges(t *testing.T) {
-	env := servertest.DefaultEnv(t).With("SSE_HEARTBEAT_INTERVAL", "200ms")
-	srv, c := adminSession(t, env)
+	// The default 25s heartbeat: the stream must end at expires_at, not at
+	// the next heartbeat.
+	srv, c := adminSession(t, servertest.DefaultEnv(t))
 	shopProdSDKKey(t, srv, c)
 	issued := mustCreate(t, srv, c, "/api/v1/projects/shop/environments/prod/sdk-keys", nil)
 	key, id := issued.Body["key"].(string), issued.Body["id"].(string)
-	// Setting an expiry arrives with key rotation (#11); until then, set it
-	// directly and let another key's creation reload the keys.
-	if _, err := servertest.Connect(t, env["DATABASE_URL"]).Exec(context.Background(),
-		`UPDATE sdk_keys SET expires_at = now() + interval '700 milliseconds' WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	mustCreate(t, srv, c, "/api/v1/projects/shop/environments/prod/sdk-keys", nil)
 	s := openStream(t, srv, key, "")
 	s.next(t, time.Second)
+
+	r := call(t, srv.URL, "POST", "/api/v1/projects/shop/environments/prod/sdk-keys/"+id+"/rotate", map[string]any{"expires_in": 1}, c)
+	wantStatus(t, r, http.StatusCreated)
+	s.quiet(t, 500*time.Millisecond) // still open during the changeover
 
 	s.closes(t, 1500*time.Millisecond, "its key expired")
 }
