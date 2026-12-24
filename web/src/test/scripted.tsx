@@ -10,6 +10,7 @@ export type Environment = Schemas["Environment"];
 export type Project = Schemas["Project"];
 export type User = Schemas["User"];
 export type AuditEvent = Schemas["AuditEvent"];
+export type LicenseState = Schemas["LicenseState"];
 
 /** A request the fake received: route params, query, and its JSON body. */
 export type Received = { params: Record<string, string>; query: URLSearchParams; body: any };
@@ -109,8 +110,17 @@ export const anEvent = (o: Partial<AuditEvent> = {}): AuditEvent => ({
   emergency: false, reason: null, ...o,
 });
 
-/** Signed in as user. */
-export const signedIn = (user: User = admin) => ({ "GET /api/v1/me": () => json(200, "User", user) });
+/** No license installed: every paid feature locked. */
+export const noLicense = (): LicenseState => ({
+  status: "none", license: null,
+  features: (["sso", "scim", "roles", "audit_export"] as const).map((feature) => ({ feature, access: "locked" as const })),
+});
+
+/** Signed in as user, with no license installed. */
+export const signedIn = (user: User = admin) => ({
+  "GET /api/v1/me": () => json(200, "User", user),
+  "GET /api/v1/license": () => json(200, "LicenseState", noLicense()),
+});
 
 /** Renders the app at path. */
 export function renderApp(api: ReturnType<typeof scripted>["api"], path = "/") {
