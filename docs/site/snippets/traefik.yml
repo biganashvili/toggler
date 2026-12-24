@@ -1,0 +1,14 @@
+http:
+  routers:
+    toggler:
+      rule: Host(`toggler.example.com`) && !Path(`/metrics`)
+      service: toggler
+  services:
+    toggler:
+      loadBalancer:
+        servers:
+          - url: http://toggler-1:8080
+          - url: http://toggler-2:8080
+        healthCheck:
+          path: /readyz
+          interval: 5s
