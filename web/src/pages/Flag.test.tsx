@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { aFlag, anEnv, anEvent, aProject, json, problem, renderApp, scripted, signedIn, type Flag } from "../test/scripted";
@@ -10,6 +10,7 @@ const prod = anEnv({ key: "prod", name: "Production", sort_order: 2, protected: 
 const shop = { ...aProject(), environments: [prod, staging] };
 
 const T = "2026-12-24T11:00:00Z";
+const noUsage = { from: "2026-11-25", to: "2026-12-24", last_evaluated_at: null, daily: [] };
 const valueOf = (f: Flag, env: string, value: unknown, revision: number) =>
   json(200, "FlagValue", { flag: f.key, environment: env, type: f.type, value, revision, updated_at: T });
 
@@ -20,6 +21,7 @@ function flagPage(f: Flag, routes: Parameters<typeof scripted>[0] = {}) {
     "GET /api/v1/projects/:project": () => json(200, "ProjectDetail", shop),
     "GET /api/v1/projects/:project/flags/:flag": () => json(200, "Flag", f),
     "GET /api/v1/audit": () => json(200, "AuditEventPage", { items: [], next_cursor: null }),
+    "GET /api/v1/projects/:project/flags/:flag/usage": () => json(200, "FlagUsage", noUsage),
     ...routes,
   });
   renderApp(s.api, `/projects/shop/flags/${f.key}`);
@@ -297,4 +299,58 @@ it("accepts only JSON number syntax for a number value", async () => {
     await userEvent.type(box, good);
     expect((within(c).getByRole("button", { name: /save/i }) as HTMLButtonElement).disabled, good).toBe(false);
   }
+});
+
+it("shows when the flag was last evaluated and its daily usage", async () => {
+  const last = "2026-12-24T09:30:00Z";
+  const f = aFlag({ last_evaluated_at: last });
+  const s = flagPage(f, {
+    "GET /api/v1/projects/:project/flags/:flag/usage": () =>
+      json(200, "FlagUsage", {
+        from: "2026-11-25", to: "2026-12-24", last_evaluated_at: last,
+        daily: [
+          { day: "2026-12-22", environment: "staging", evaluations: 40 },
+          { day: "2026-12-24", environment: "staging", evaluations: 1200 },
+          { day: "2026-12-24", environment: "prod", evaluations: 640 },
+        ],
+      }),
+  });
+
+  const usage = await screen.findByRole("region", { name: "Usage" });
+  expect(within(usage).getByText(/last evaluated/i).querySelector("time")?.getAttribute("dateTime")).toBe(last);
+  const day = await within(usage).findByLabelText(/Dec 24: 1,840 evaluations/);
+  expect(s.callsTo("GET /api/v1/projects/:project/flags/:flag/usage")[0]!.query.get("days")).toBe("30");
+
+  // Hovering a day, or focusing it, shows its total split by environment.
+  await userEvent.hover(day);
+  const tip = within(usage).getByRole("tooltip");
+  expect(tip.textContent).toContain("1,840 evaluations");
+  expect(tip.textContent).toContain("1,200 Staging");
+  expect(tip.textContent).toContain("640 Production");
+  await userEvent.unhover(day);
+  expect(within(usage).queryByRole("tooltip")).toBeNull();
+  fireEvent.focus(within(usage).getByLabelText(/Dec 22: 40 evaluations/));
+  expect(within(usage).getByRole("tooltip").textContent).toContain("40 evaluations");
+
+  // The table view holds every number too, by day and environment.
+  const table = within(usage).getByRole("table", { name: "Daily evaluations", hidden: true });
+  const cells = within(table).getAllByRole("row", { hidden: true }).map((r) => r.textContent);
+  expect(cells).toEqual(["DayStagingProductionTotal", "Dec 2240040", "Dec 241,2006401,840"]);
+});
+
+it("says when nothing has been evaluated", async () => {
+  flagPage(aFlag({ created_at: new Date().toISOString() }));
+
+  const usage = await screen.findByRole("region", { name: "Usage" });
+  expect(within(usage).getByText(/never evaluated/i)).toBeTruthy();
+  expect(await within(usage).findByText(/no evaluations reported in the last 30 days/i)).toBeTruthy();
+  expect(screen.queryByText("Stale")).toBeNull(); // a new flag isn't stale
+});
+
+it("marks a flag stale after 30 days without evaluations", async () => {
+  const longAgo = new Date(Date.now() - 45 * 24 * 3600 * 1000).toISOString();
+  flagPage(aFlag({ created_at: longAgo, last_evaluated_at: longAgo }));
+
+  await screen.findByRole("heading", { name: "new-checkout" });
+  expect(screen.getByText("Stale").getAttribute("title")).toMatch(/30 days/);
 });

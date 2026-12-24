@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { aFlag, anEnv, aProject, json, problem, renderApp, scripted, signedIn, type Flag } from "../test/scripted";
@@ -150,3 +150,61 @@ it("explains that flags need an environment first", async () => {
   expect(link.getAttribute("href")).toBe("/projects/shop/environments");
   expect(screen.queryByRole("button", { name: /create flag/i })).toBeNull();
 });
+
+const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 3600 * 1000).toISOString();
+
+it("marks flags with no evaluations for 30 days as stale", async () => {
+  const used = aFlag({ key: "used", created_at: daysAgo(90), last_evaluated_at: daysAgo(2) });
+  const forgotten = aFlag({ key: "forgotten", created_at: daysAgo(90), last_evaluated_at: daysAgo(40) });
+  const never = aFlag({ key: "never", created_at: daysAgo(90) });
+  const fresh = aFlag({ key: "fresh", created_at: daysAgo(1) });
+  const s = routes(() => flags([forgotten, fresh, never, used]));
+  renderApp(s.api, "/projects/shop");
+
+  await screen.findByRole("link", { name: "used" });
+  const staleKeys = rows().slice(1).filter((r) => r[0]!.includes("Stale")).map((r) => r[0]!.replace(/Stale.*/, ""));
+  expect(staleKeys).toEqual(["forgotten", "never"]);
+  expect(s.callsTo("GET /api/v1/projects/:project/flags")[0]!.query.has("stale")).toBe(false);
+});
+
+it("filters stale flags on the server with the chosen threshold", async () => {
+  const forgotten = aFlag({ key: "forgotten", created_at: daysAgo(90), last_evaluated_at: daysAgo(40) });
+  const used = aFlag({ key: "used", created_at: daysAgo(90), last_evaluated_at: daysAgo(2) });
+  const s = routes((q) => {
+    const stale = q.get("stale");
+    if (stale === null) return flags([forgotten, used]);
+    const days = Number(q.get("stale_days"));
+    if (days > 90) return problem(400, "stale_days must be between 1 and 90 (USAGE_RETENTION_DAYS)");
+    const isStale = (f: Flag) => Date.parse(f.last_evaluated_at!) < Date.now() - days * 24 * 3600 * 1000;
+    return flags([forgotten, used].filter((f) => isStale(f) === (stale === "true")));
+  });
+  const list = () => s.callsTo("GET /api/v1/projects/:project/flags").at(-1)!.query;
+  renderApp(s.api, "/projects/shop");
+
+  await screen.findByRole("link", { name: "used" });
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: /usage/i }), "Stale only");
+  await waitForGone("used");
+  expect(list().get("stale")).toBe("true");
+  expect(list().get("stale_days")).toBe("30");
+
+  const threshold = screen.getByRole("spinbutton", { name: /stale after/i });
+  await userEvent.clear(threshold); // an empty threshold keeps the last valid one
+  expect(threshold.getAttribute("aria-invalid")).toBe("true");
+  await userEvent.type(threshold, "45");
+  await waitForGone("forgotten");
+  expect(list().get("stale_days")).toBe("45");
+  expect(screen.getByText("No flags match.")).toBeTruthy();
+
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: /usage/i }), "In use only");
+  await screen.findByRole("link", { name: "forgotten" });
+  expect(list().get("stale")).toBe("false");
+
+  await userEvent.clear(threshold);
+  await userEvent.type(threshold, "120");
+  expect(await screen.findByText(/stale_days must be between 1 and 90/)).toBeTruthy();
+  expect(s.unexpected).toEqual([]);
+});
+
+async function waitForGone(key: string) {
+  await waitFor(() => expect(screen.queryByRole("link", { name: key })).toBeNull());
+}

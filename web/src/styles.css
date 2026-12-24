@@ -50,3 +50,21 @@ textarea { font: 0.9rem ui-monospace, monospace; padding: 0.5rem; border: 1px so
 .history time { opacity: 0.7; font-size: 0.85rem; margin-right: 0.5rem; }
 .banner { margin: 0; padding: 0.75rem 1.5rem; border-bottom: 1px solid var(--border); background: color-mix(in srgb, #e6a700 18%, transparent); }
 .banner.expired { background: color-mix(in srgb, var(--danger) 18%, transparent); }
+.badge.stale { border-color: #b7791f; }
+.usage { display: grid; gap: 0.5rem; max-width: 48rem; margin-top: 1.5rem; }
+.usage h3, .usage p { margin: 0; }
+.usage-chart { margin: 0; display: grid; gap: 0.25rem; --series-1: #257de0; --surface-1: Canvas; }
+@media (prefers-color-scheme: dark) { .usage-chart { --series-1: #338ced; } }
+.usage-chart .plot { position: relative; }
+.usage-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.usage-chart .bar { fill: var(--series-1); }
+.usage-chart .bar.active { stroke: var(--surface-1); stroke-width: 2px; paint-order: stroke; filter: brightness(1.1); }
+.usage-chart .hit { fill: transparent; outline: none; }
+.usage-chart .hit:focus-visible { stroke: currentColor; stroke-width: 1px; stroke-dasharray: 2 2; }
+.usage-chart .grid { stroke: var(--border); stroke-dasharray: 2 3; }
+.usage-chart .baseline { stroke: var(--border); }
+.usage-chart .axis { fill: currentColor; opacity: 0.7; font-size: 11px; }
+.usage-chart .axis-row { display: flex; justify-content: space-between; font-size: 0.8rem; }
+.usage-chart .tooltip { position: absolute; top: 1.5rem; display: grid; gap: 0.1rem; padding: 0.4rem 0.6rem; background: Canvas; color: CanvasText; border: 1px solid var(--border); border-radius: 0.25rem; font-size: 0.85rem; white-space: nowrap; pointer-events: none; z-index: 1; }
+.usage-chart details summary { cursor: pointer; font-size: 0.85rem; }
+.toolbar input[type="number"] { width: 5rem; }
