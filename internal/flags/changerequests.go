@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -14,10 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
-
-// changeRequestTTL is how long a change request waits for review
-// (SPEC §2 [spec decision]).
-const changeRequestTTL = 14 * 24 * time.Hour
 
 // Change request statuses (SPEC §6). There is no "approved": the approval
 // that reaches the required count applies the change.
@@ -102,7 +99,7 @@ func (s *Service) requestValue(ctx context.Context, tx pgx.Tx, by audit.Actor, r
 		`INSERT INTO change_requests (id, kind, flag_id, environment_id, requested_by_user_id, comment,
 		                              base_revision, base_value, proposed_value, expires_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + $10::interval)`,
-		id, KindSetValue, row.flagID, row.envID, by.UserID, comment, row.v.Revision, row.v.Value, value, changeRequestTTL); err != nil {
+		id, KindSetValue, row.flagID, row.envID, by.UserID, comment, row.v.Revision, row.v.Value, value, s.crTTL); err != nil {
 		return ChangeRequest{}, err
 	}
 	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
@@ -124,7 +121,7 @@ func (s *Service) requestArchive(ctx context.Context, tx pgx.Tx, by audit.Actor,
 		`INSERT INTO change_requests (id, kind, flag_id, requested_by_user_id, comment,
 		                              base_value, proposed_value, expires_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval)`,
-		id, KindArchive, ref.flagID, by.UserID, comment, base, proposed, changeRequestTTL); err != nil {
+		id, KindArchive, ref.flagID, by.UserID, comment, base, proposed, s.crTTL); err != nil {
 		return ChangeRequest{}, err
 	}
 	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
@@ -407,6 +404,74 @@ func (s *Service) resolve(ctx context.Context, tx pgx.Tx, by audit.Actor, id uui
 		Action: "change_request." + status, TargetType: "change_request", TargetID: id,
 		ProjectID: &read.projectID, EnvironmentID: read.envID, After: map[string]any{"comment": comment},
 	})
+}
+
+// systemActor is Toggler itself, for changes no person made.
+var systemActor = audit.Actor{Type: audit.ActorSystem, Display: "Toggler"}
+
+// ExpireRequests ends every pending request past its expires_at, auditing
+// each, and returns how many it expired. Several server copies may run it at
+// once: the UPDATE locks each row, and a copy that waited on another re-checks
+// that the row is still pending, so each request expires, and is audited,
+// exactly once.
+func (s *Service) ExpireRequests(ctx context.Context) (int, error) {
+	n := 0
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`UPDATE change_requests cr SET status = $1 FROM flags f JOIN projects p ON p.id = f.project_id
+			  WHERE f.id = cr.flag_id AND p.tenant_id = $3 AND cr.status = $2 AND cr.expires_at <= now()
+			 RETURNING cr.id, f.project_id, cr.environment_id, cr.expires_at`,
+			StatusExpired, StatusPending, s.tenant.ID)
+		if err != nil {
+			return err
+		}
+		type expired struct {
+			id, projectID uuid.UUID
+			envID         *uuid.UUID
+			at            time.Time
+		}
+		list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (expired, error) {
+			var e expired
+			return e, row.Scan(&e.id, &e.projectID, &e.envID, &e.at)
+		})
+		if err != nil {
+			return err
+		}
+		for _, e := range list {
+			if err := audit.Record(ctx, tx, s.tenant.ID, systemActor, audit.Event{
+				Action: "change_request.expired", TargetType: "change_request", TargetID: e.id,
+				ProjectID: &e.projectID, EnvironmentID: e.envID, After: map[string]any{"expires_at": e.at},
+			}); err != nil {
+				return err
+			}
+		}
+		n = len(list)
+		return nil
+	})
+	if err != nil {
+		return 0, apperr.Wrap("expiring change requests", err)
+	}
+	return n, nil
+}
+
+// ExpireRequestsEvery runs ExpireRequests every interval until ctx ends.
+func (s *Service) ExpireRequestsEvery(ctx context.Context, interval time.Duration, log *slog.Logger) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		n, err := s.ExpireRequests(ctx)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.Error("expiring change requests failed", "err", err)
+		case n > 0:
+			log.Info("change requests expired", "count", n)
+		}
+	}
 }
 
 // markStale ends the pending requests matching cond, whose base has changed

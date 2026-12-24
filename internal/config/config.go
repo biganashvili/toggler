@@ -25,6 +25,8 @@ type Config struct {
 	ReconcileInterval      time.Duration
 	SSEHeartbeatInterval   time.Duration
 	UsageRetentionDays     int
+	ChangeRequestTTL       time.Duration // how long a change request waits for review
+	ChangeRequestSweep     time.Duration // how often pending requests past their expiry are expired
 	LogLevel               slog.Level
 	OTLPEndpoint           string
 	MetricsEnabled         bool
@@ -45,6 +47,8 @@ func Load(getenv func(string) string) (Config, error) {
 		ReconcileInterval:      r.duration("RECONCILE_INTERVAL", 30*time.Second),
 		SSEHeartbeatInterval:   r.duration("SSE_HEARTBEAT_INTERVAL", 25*time.Second),
 		UsageRetentionDays:     r.positiveInt("USAGE_RETENTION_DAYS", 90),
+		ChangeRequestTTL:       r.duration("CHANGE_REQUEST_TTL", 14*24*time.Hour),
+		ChangeRequestSweep:     r.duration("CHANGE_REQUEST_EXPIRY_INTERVAL", time.Minute),
 		LogLevel:               r.logLevel("LOG_LEVEL", slog.LevelInfo),
 		OTLPEndpoint:           r.optional("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
 		MetricsEnabled:         r.boolean("METRICS_ENABLED", true),
