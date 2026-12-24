@@ -110,8 +110,11 @@ func (checkingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 
 	if !documented {
-		// Only "no such endpoint" answers are allowed for undocumented routes.
-		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		// Only "no such endpoint" answers are allowed for undocumented routes,
+		// and 402 on the paths reserved for paid features (see the spec's
+		// description): their operations are documented as they are built.
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed ||
+			resp.StatusCode == http.StatusPaymentRequired && reservedForPaid(req.URL.Path) {
 			return resp, nil
 		}
 		return nil, fmt.Errorf("%s %s answered %d but is not in the OpenAPI spec", req.Method, req.URL.Path, resp.StatusCode)
@@ -184,3 +187,16 @@ func fullRun() bool {
 
 // describe formats validation errors for a failure message.
 func describe(errs any) string { return fmt.Sprintf("%v", errs) }
+
+// paidPrefixes are the paths reserved for paid features, as the spec's
+// description lists them.
+var paidPrefixes = []string{"/api/v1/sso", "/api/v1/scim/v2", "/api/v1/roles", "/api/v1/audit/export"}
+
+func reservedForPaid(path string) bool {
+	for _, p := range paidPrefixes {
+		if rest, ok := strings.CutPrefix(path, p); ok && (rest == "" || rest[0] == '/') {
+			return true
+		}
+	}
+	return false
+}

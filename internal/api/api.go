@@ -13,6 +13,7 @@ import (
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/flags"
+	"github.com/biganashvili/toggler/internal/license"
 	"github.com/biganashvili/toggler/internal/sdkkeys"
 )
 
@@ -20,10 +21,11 @@ const maxBodyBytes = 1 << 20
 
 // Services are the domain services the API exposes.
 type Services struct {
-	Auth    *auth.Service
-	Flags   *flags.Service
-	SDKKeys *sdkkeys.Service
-	Audit   *audit.Log
+	Auth     *auth.Service
+	Flags    *flags.Service
+	SDKKeys  *sdkkeys.Service
+	Audit    *audit.Log
+	Licenses *license.Store
 }
 
 // Handler serves /api/v1.
@@ -32,6 +34,7 @@ type Handler struct {
 	flags        *flags.Service
 	sdkKeys      *sdkkeys.Service
 	audit        *audit.Log
+	licenses     *license.Store
 	logger       *slog.Logger
 	limits       limits
 	secureCookie bool
@@ -43,7 +46,7 @@ type Handler struct {
 // Secure flag.
 func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h := &Handler{
-		auth: svc.Auth, flags: svc.Flags, sdkKeys: svc.SDKKeys, audit: svc.Audit,
+		auth: svc.Auth, flags: svc.Flags, sdkKeys: svc.SDKKeys, audit: svc.Audit, licenses: svc.Licenses,
 		logger: logger, limits: newLimits(), secureCookie: secureCookie, mux: http.NewServeMux(),
 	}
 	h.mux.HandleFunc("GET /api/v1/setup", h.setupStatus)
@@ -80,7 +83,9 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h.mux.Handle("POST /api/v1/change-requests/{id}/cancel", h.requireUser(h.cancelChangeRequest))
 	h.mux.Handle("POST /api/v1/projects/{project}/environments/{env}/sdk-keys", h.requireAdmin(h.createSDKKey))
 	h.mux.Handle("DELETE /api/v1/projects/{project}/environments/{env}/sdk-keys/{id}", h.requireAdmin(h.revokeSDKKey))
-	h.handler = h.limitPerIP(problemForUnrouted(h.mux))
+	h.mux.Handle("GET /api/v1/license", h.requireUser(h.getLicense))
+	h.mux.Handle("PUT /api/v1/license", h.requireAdmin(h.putLicense))
+	h.handler = h.limitPerIP(h.requireLicense(problemForUnrouted(h.mux)))
 	return h
 }
 
