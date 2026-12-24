@@ -5,6 +5,8 @@ package paging
 import (
 	"encoding/base64"
 
+	"github.com/google/uuid"
+
 	"github.com/biganashvili/toggler/internal/apperr"
 )
 
@@ -37,6 +39,20 @@ func (q Query) After() (string, error) {
 		return "", apperr.BadRequest("cursor is not one this server gave out")
 	}
 	return string(key), nil
+}
+
+// BeforeID is After for lists ordered by UUIDv7 id, newest first: callers
+// fetch items with an id less than it, or from the newest when it is nil.
+func (q Query) BeforeID() (*uuid.UUID, error) {
+	after, err := q.After()
+	if err != nil || after == "" {
+		return nil, err
+	}
+	id, err := uuid.Parse(after)
+	if err != nil {
+		return nil, apperr.BadRequest("cursor is not one this server gave out")
+	}
+	return &id, nil
 }
 
 // Of turns up to q.Limit+1 items, ordered by key, into a page.

@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/biganashvili/toggler/internal/apperr"
+	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/flags"
 	"github.com/biganashvili/toggler/internal/sdkkeys"
@@ -22,6 +23,7 @@ type Services struct {
 	Auth    *auth.Service
 	Flags   *flags.Service
 	SDKKeys *sdkkeys.Service
+	Audit   *audit.Log
 }
 
 // Handler serves /api/v1.
@@ -29,6 +31,7 @@ type Handler struct {
 	auth         *auth.Service
 	flags        *flags.Service
 	sdkKeys      *sdkkeys.Service
+	audit        *audit.Log
 	logger       *slog.Logger
 	limits       limits
 	secureCookie bool
@@ -40,7 +43,7 @@ type Handler struct {
 // Secure flag.
 func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h := &Handler{
-		auth: svc.Auth, flags: svc.Flags, sdkKeys: svc.SDKKeys,
+		auth: svc.Auth, flags: svc.Flags, sdkKeys: svc.SDKKeys, audit: svc.Audit,
 		logger: logger, limits: newLimits(), secureCookie: secureCookie, mux: http.NewServeMux(),
 	}
 	h.mux.HandleFunc("GET /api/v1/setup", h.setupStatus)
@@ -69,6 +72,7 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/archive", h.requireUser(h.archiveFlag))
 	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/restore", h.requireUser(h.restoreFlag))
 	h.mux.Handle("PUT /api/v1/projects/{project}/flags/{flag}/values/{env}", h.requireUser(h.setValue))
+	h.mux.Handle("GET /api/v1/audit", h.requireUser(h.listAudit))
 	h.mux.Handle("GET /api/v1/change-requests", h.requireUser(h.listChangeRequests))
 	h.mux.Handle("GET /api/v1/change-requests/{id}", h.requireUser(h.getChangeRequest))
 	h.mux.Handle("POST /api/v1/change-requests/{id}/approve", h.requireUser(h.approveChangeRequest))

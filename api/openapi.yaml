@@ -22,6 +22,7 @@ tags:
   - name: projects
   - name: sdk-keys
   - name: sdk
+  - name: audit
 
 paths:
   /healthz:
@@ -816,6 +817,73 @@ paths:
               schema:
                 $ref: "#/components/schemas/RevisionConflict"
         "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: List audit events, newest first.
+      description: >
+        Who changed what (PLAN S4). Any signed-in user may read it. Filters
+        combine; an empty or missing filter matches everything.
+      security:
+        - session: []
+      parameters:
+        - name: project
+          in: query
+          description: A project key.
+          schema:
+            type: string
+        - name: env
+          in: query
+          description: An environment key; without project, that key in any project.
+          schema:
+            type: string
+        - name: flag
+          in: query
+          description: >
+            A flag key, which needs project (400 without it): the events of
+            every flag that had this key in the project, such as its value
+            changes, including flags since deleted.
+          schema:
+            type: string
+        - name: actor
+          in: query
+          description: Who acted, as actor.display shows it (for a user, their email); any case.
+          schema:
+            type: string
+        - name: action
+          in: query
+          description: An action, such as flag.value.updated.
+          schema:
+            type: string
+        - name: from
+          in: query
+          description: Only events at or after this time.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Only events before this time.
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: One page of audit events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditEventPage"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
@@ -1643,6 +1711,75 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Person"
             - type: "null"
+
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, actor, action, target, project, environment, before, after, emergency, reason]
+      properties:
+        id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        actor:
+          type: object
+          additionalProperties: false
+          required: [type, id, display]
+          properties:
+            type:
+              type: string
+              enum: [user, api_token, system]
+            id:
+              type: [string, "null"]
+              format: uuid
+              description: The user's or API token's id; null for the system.
+            display:
+              type: string
+              description: Who acted, for reading; a user's email.
+        action:
+          type: string
+          description: What happened, such as flag.value.updated or change_request.approved.
+        target:
+          type: object
+          additionalProperties: false
+          required: [type, id]
+          properties:
+            type:
+              type: string
+              description: What changed, such as flag, environment or change_request.
+            id:
+              type: string
+              format: uuid
+        project:
+          type: [string, "null"]
+          description: The project's key, if the event belongs to a project.
+        environment:
+          type: [string, "null"]
+          description: The environment's key, if the event belongs to one.
+        before:
+          description: The target's state before, as JSON; null if none.
+        after:
+          description: The target's state after, as JSON; null if none.
+        emergency:
+          type: boolean
+          description: An Admin bypassed approval (PLAN A5, A8).
+        reason:
+          type: [string, "null"]
+          description: Why, for an emergency.
+
+    AuditEventPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEvent"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as cursor to get the next page; null on the last page.
 
     ChangeRequestPage:
       type: object
