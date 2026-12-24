@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, Navigate, Route, Routes } from "react-router";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router";
 import { problemMessage, type Api, type User } from "./api/client";
 import { FlagPage } from "./pages/Flag";
 import { FlagsPage } from "./pages/Flags";
 import { LicenseBanner, LicensePage } from "./pages/License";
 import { EnvironmentsPage } from "./pages/Environments";
 import { SDKKeysPage } from "./pages/SDKKeys";
+import { TokensPage } from "./pages/Tokens";
+import { UsersPage } from "./pages/Users";
 import { ProjectLayout } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
 import { ErrorText, UNREACHABLE, useLoad, useSubmit } from "./load";
@@ -16,16 +18,27 @@ type State =
   | { screen: "unreachable" }
   | { screen: "setup" }
   | { screen: "login"; notice?: string }
+  | { screen: "set-password" }
   | { screen: "home"; user: User };
 
 /**
  * The admin UI shell: the setup wizard on a new install, the login form
- * without a session, and the signed-in layout otherwise.
+ * without a session, and the signed-in layout otherwise. A password link
+ * (/set-password#token=…) opens the set-password form, signed in or not.
  */
 export function App({ api }: { api: Api }) {
   const [state, setState] = useState<State>({ screen: "loading" });
+  const location = useLocation();
+  const navigate = useNavigate();
+  // A password link's token, read from the address as it is now: pasting a
+  // newer link into the same tab changes only the fragment, not the page.
+  const linkToken = location.pathname === "/set-password" ? (new URLSearchParams(location.hash.slice(1)).get("token") ?? "") : null;
+  // Whether the app opened on a password link; leaving it afterwards (to
+  // log in) must not start over.
+  const openedOnLink = useRef(linkToken !== null);
 
   const start = useCallback(async () => {
+    if (openedOnLink.current) return setState({ screen: "set-password" });
     try {
       const me = await api.GET("/api/v1/me");
       if (me.data) return setState({ screen: "home", user: me.data });
@@ -68,6 +81,18 @@ export function App({ api }: { api: Api }) {
           api={api}
           onDone={(user) => setState({ screen: "home", user })}
           onAlreadySetUp={() => setState({ screen: "login", notice: "This install is already set up. Log in instead." })}
+        />
+      );
+    case "set-password":
+      return (
+        <SetPasswordForm
+          api={api}
+          token={linkToken ?? ""}
+          onDone={() => {
+            // The link is spent: drop it from the address bar and history.
+            navigate("/", { replace: true });
+            setState({ screen: "login", notice: "Your password is set. Log in with it." });
+          }}
         />
       );
     case "login":
@@ -145,6 +170,50 @@ function SetupWizard({
   );
 }
 
+function SetPasswordForm({ api, token, onDone }: { api: Api; token: string; onDone: () => void }) {
+  const { error, setError, busy, submit } = useSubmit();
+
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const password = String(f.get("password"));
+    if (password !== f.get("confirm")) {
+      setError("The passwords do not match.");
+      return;
+    }
+    void submit(async () => {
+      const r = await api.POST("/api/v1/auth/set-password", { body: { token, password } });
+      if (!r.response.ok) return problemMessage(r.error);
+      onDone();
+    });
+  };
+
+  return (
+    <Centered>
+      <form className="card" onSubmit={onSubmit}>
+        <h1>Set your password</h1>
+        {token ? (
+          <>
+            <p>Choose a password of at least 12 characters. This link works once.</p>
+            <label>
+              New password
+              <input name="password" type="password" autoComplete="new-password" minLength={12} required />
+            </label>
+            <label>
+              Confirm password
+              <input name="confirm" type="password" autoComplete="new-password" minLength={12} required />
+            </label>
+            <ErrorText error={error} />
+            <button type="submit" disabled={busy}>Set password</button>
+          </>
+        ) : (
+          <p role="alert">This link is incomplete. Ask an admin for a new one.</p>
+        )}
+      </form>
+    </Centered>
+  );
+}
+
 function LoginForm({ api, notice, onDone }: { api: Api; notice?: string; onDone: (u: User) => void }) {
   const { error, busy, submit } = useSubmit();
 
@@ -193,6 +262,8 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
         <header>
           <Link to="/projects" className="brand">Toggler</Link>
           <span className="spacer" />
+          {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
+          <NavLink to="/tokens">API tokens</NavLink>
           <Link to="/license">License</Link>
           <span>{user.email}</span>
           <button type="button" onClick={logout} disabled={busy}>Log out</button>
@@ -209,6 +280,8 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
               <Route path="sdk-keys" element={<SDKKeysPage />} />
               <Route path="flags/:flag" element={<FlagPage />} />
             </Route>
+            <Route path="/users" element={<UsersPage />} />
+            <Route path="/tokens" element={<TokensPage />} />
             <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
             <Route path="*" element={<p>There is no page here. <Link to="/projects">Go to projects</Link>.</p>} />
           </Routes>
