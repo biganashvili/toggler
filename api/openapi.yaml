@@ -9,6 +9,11 @@ info:
     Every error is an RFC 9457 problem (`application/problem+json`). Any
     operation may also answer 429 (rate limited, with `Retry-After`), 500, or
     503 while the server is starting up; those come under `default`.
+
+    Paid features live under /api/v1/sso, /api/v1/scim/v2, /api/v1/roles
+    and /api/v1/audit/export. Every request there answers 402 unless the
+    installed license covers the feature, and every write answers 402 once
+    the license is read-only (see GET /api/v1/license).
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -23,6 +28,7 @@ tags:
   - name: sdk-keys
   - name: sdk
   - name: audit
+  - name: license
 
 paths:
   /healthz:
@@ -823,6 +829,65 @@ paths:
                 $ref: "#/components/schemas/RevisionConflict"
         "422":
           $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/license:
+    get:
+      tags: [license]
+      operationId: getLicense
+      summary: The installed license, its status, and what each paid feature may do.
+      description: >
+        The most recently installed license whose signature checks out
+        counts. `status` drives the UI's banner: `expiring` from 30 days
+        before `expires_at`, `grace` for 30 days after it, then `expired`,
+        when paid features become read-only. The license is checked offline
+        and never affects flag serving (ADR-0009).
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The license state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LicenseState"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [license]
+      operationId: installLicense
+      summary: Install a license file. Admin only.
+      description: >
+        The license must be signed by Toggler; it is checked offline against a
+        public key built into the server. An expired license is accepted and
+        reported as such. Installing makes it the current license on every
+        server copy at once, and is audited as `license.installed`.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstallLicenseRequest"
+      responses:
+        "200":
+          description: The new license state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LicenseState"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: Not a valid Toggler license.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
 
@@ -1724,6 +1789,84 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Person"
             - type: "null"
+
+    InstallLicenseRequest:
+      type: object
+      required: [license]
+      additionalProperties: false
+      properties:
+        license:
+          type: string
+          description: The license file's contents, `toggler-license-v1.<payload>.<signature>`.
+
+    LicenseStatus:
+      type: string
+      enum: [none, active, expiring, grace, expired]
+      description: >
+        `none`: no license. `active`: more than 30 days left. `expiring`:
+        expires within 30 days. `grace`: expired less than 30 days ago, paid
+        features still work. `expired`: paid features are read-only.
+
+    PaidFeature:
+      type: string
+      enum: [sso, scim, roles, audit_export]
+      description: >
+        sso: OIDC and SAML single sign-on (/api/v1/sso). scim: SCIM v2 user
+        provisioning (/api/v1/scim/v2). roles: fine-grained roles
+        (/api/v1/roles). audit_export: audit export and retention policies
+        (/api/v1/audit/export).
+
+    LicenseState:
+      type: object
+      additionalProperties: false
+      required: [status, license, features]
+      properties:
+        status:
+          $ref: "#/components/schemas/LicenseStatus"
+        license:
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [id, licensee, issued_at, expires_at, read_only_at, installed_at, features]
+              properties:
+                id:
+                  type: string
+                licensee:
+                  type: string
+                issued_at:
+                  type: string
+                  format: date-time
+                expires_at:
+                  type: string
+                  format: date-time
+                read_only_at:
+                  type: string
+                  format: date-time
+                  description: When the grace period ends and paid features become read-only.
+                installed_at:
+                  type: string
+                  format: date-time
+                features:
+                  type: array
+                  items:
+                    type: string
+                  description: The paid features the license covers. A name this server doesn't know is kept, and unlocks nothing.
+        features:
+          type: array
+          description: >
+            Every paid feature with what it may do now. Paid routes answer
+            402 when `locked`, and to anything but GET when `read_only`.
+          items:
+            type: object
+            additionalProperties: false
+            required: [feature, access]
+            properties:
+              feature:
+                $ref: "#/components/schemas/PaidFeature"
+              access:
+                type: string
+                enum: [locked, available, read_only]
 
     AuditEvent:
       type: object

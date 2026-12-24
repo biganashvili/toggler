@@ -11,6 +11,8 @@ export type ProjectDetail = components["schemas"]["ProjectDetail"];
 export type Environment = components["schemas"]["Environment"];
 export type EnvironmentEdit = components["schemas"]["EnvironmentEdit"];
 export type AuditEvent = components["schemas"]["AuditEvent"];
+export type LicenseState = components["schemas"]["LicenseState"];
+export type PaidFeature = components["schemas"]["PaidFeature"];
 
 /**
  * A typed client for the public REST API, generated from api/openapi.yaml.

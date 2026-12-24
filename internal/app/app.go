@@ -17,6 +17,7 @@ import (
 	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/config"
 	"github.com/biganashvili/toggler/internal/flags"
+	"github.com/biganashvili/toggler/internal/license"
 	"github.com/biganashvili/toggler/internal/migrate"
 	"github.com/biganashvili/toggler/internal/propagate"
 	"github.com/biganashvili/toggler/internal/sdk"
@@ -178,6 +179,9 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 		Flags:   flags.NewService(pool, tenant, envChanged, func(e flags.Emergency) { webhooks.Send(e) }),
 		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
 		Audit:   audit.NewLog(pool, tenant),
+		// Only /api/v1 gets the license. The SDK handler below must never
+		// get it: a license problem can't affect flag serving (ADR-0009).
+		Licenses: license.NewStore(pool, tenant),
 	}
 	return &handlers{
 		api:     api.New(svc, logger, cfg.SecureCookies()),

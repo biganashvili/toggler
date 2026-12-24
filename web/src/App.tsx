@@ -3,10 +3,11 @@ import { Link, Navigate, Route, Routes } from "react-router";
 import { problemMessage, type Api, type User } from "./api/client";
 import { FlagPage } from "./pages/Flag";
 import { FlagsPage } from "./pages/Flags";
+import { LicenseBanner, LicensePage } from "./pages/License";
 import { EnvironmentsPage } from "./pages/Environments";
 import { ProjectLayout } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
-import { ErrorText, UNREACHABLE, useSubmit } from "./load";
+import { ErrorText, UNREACHABLE, useLoad, useSubmit } from "./load";
 import { Session } from "./session";
 
 type State =
@@ -175,6 +176,8 @@ function LoginForm({ api, notice, onDone }: { api: Api; notice?: string; onDone:
 
 function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: () => void }) {
   const { error, busy, submit } = useSubmit();
+  // For the expiry banner on every page and the license page.
+  const license = useLoad(() => api.GET("/api/v1/license"), [api]);
 
   const logout = () =>
     void submit(async () => {
@@ -189,9 +192,11 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
         <header>
           <Link to="/projects" className="brand">Toggler</Link>
           <span className="spacer" />
+          <Link to="/license">License</Link>
           <span>{user.email}</span>
           <button type="button" onClick={logout} disabled={busy}>Log out</button>
         </header>
+        <LicenseBanner state={license.data} />
         <ErrorText error={error} />
         <main>
           <Routes>
@@ -202,6 +207,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
               <Route path="environments" element={<EnvironmentsPage />} />
               <Route path="flags/:flag" element={<FlagPage />} />
             </Route>
+            <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
             <Route path="*" element={<p>There is no page here. <Link to="/projects">Go to projects</Link>.</p>} />
           </Routes>
         </main>

@@ -16,7 +16,7 @@ Decisions that are hard to reverse or easy to misread are also recorded as ADRs 
 | P4 | **Self-hosted first; hosted cloud later.** Every table carries a `tenant_id` from day one. | Avoids running multi-tenancy, billing and a 24/7 service before anyone uses the product, without forcing a rewrite later. |
 | P5 | **Free:** unlimited projects, environments, flags and users; Admin/Member roles; audit log in the UI; **approval workflows**; UI, REST API, OFREP and all providers. | A team of 20 should never need to pay. Approvals were deliberately moved to free. A hidden audit log looks hostile to developers. |
 | P6 | **Paid (`/ee`):** single sign-on (OIDC/SAML) and user provisioning (SCIM); fine-grained roles (per project or environment); audit log export (to monitoring and security tools) and retention policies. | Companies with a security or compliance team will always pay for these. |
-| P7 | **Licensing:** one build for everyone; paid features unlock with a signed license file checked **offline** against a built-in public key. On expiry: a 30-day warning banner, then paid features become read-only. **Flag serving is never affected.** | Regulated self-hosted customers often have no internet access. A license problem must never become a production outage. |
+| P7 | **Licensing:** one build for everyone; paid features unlock with a signed license file checked **offline** against a built-in public key. A warning banner from 30 days before expiry, a 30-day grace period after it, then paid features become read-only. **Flag serving is never affected.** | Regulated self-hosted customers often have no internet access. A license problem must never become a production outage. |
 
 ## 2. Flag capabilities (v1)
 

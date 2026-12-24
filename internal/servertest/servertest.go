@@ -8,7 +8,9 @@ package servertest
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,12 +26,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/license"
 	"github.com/jackc/pgx/v5"
 )
 
 const serverPackage = "github.com/biganashvili/toggler/cmd/server"
 
 var binary string
+
+// licenseKey signs test licenses. The server under test is built to check
+// licenses against its public half instead of the real one.
+var licenseKey ed25519.PrivateKey
 
 const (
 	startTimeout = 15 * time.Second // to start listening, or to exit on its own
@@ -45,7 +52,14 @@ func Main(m *testing.M) {
 		os.Exit(1)
 	}
 	binary = filepath.Join(dir, "server")
-	build := exec.Command("go", "build", "-o", binary, serverPackage)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	licenseKey = priv
+	ldflags := "-X github.com/biganashvili/toggler/internal/license.publicKey=" + base64.StdEncoding.EncodeToString(pub)
+	build := exec.Command("go", "build", "-ldflags", ldflags, "-o", binary, serverPackage)
 	build.Stdout, build.Stderr = os.Stderr, os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "servertest: building the server failed:", err)
@@ -373,4 +387,29 @@ func CutOffDatabase(t testing.TB, databaseURL string) {
 		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", name); err != nil {
 		t.Fatalf("ending connections to %s: %v", name, err)
 	}
+}
+
+// SignLicense returns a license file for l that the server under test accepts.
+func SignLicense(t testing.TB, l license.License) string {
+	t.Helper()
+	raw, err := license.Sign(l, licenseKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// SignLicenseWithOtherKey returns a well-formed license file for l signed by
+// a key the server doesn't trust.
+func SignLicenseWithOtherKey(t testing.TB, l license.License) string {
+	t.Helper()
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := license.Sign(l, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
