@@ -24,11 +24,8 @@ type Value struct {
 }
 
 // ValueChange is what setting a value did: applied it at once, or, in a
-// protected environment, requested it. Exactly one is set.
-type ValueChange struct {
-	Applied   *Value
-	Requested *ChangeRequest
-}
+// protected environment, requested it.
+type ValueChange = Change[Value]
 
 // valueRow is a locked flag value with where it lives.
 type valueRow struct {
