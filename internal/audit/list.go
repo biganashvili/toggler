@@ -52,7 +52,7 @@ type Query struct {
 	paging.Query
 	Project     string // project key
 	Environment string // environment key
-	Flag        string // flag key: events whose target is that flag
+	Flag        string // flag key, with Project: events of every flag that had it
 	Actor       string // who acted, as shown in the log, e.g. an email; any case
 	Action      string // e.g. flag.value.updated
 	From, To    *time.Time
@@ -60,22 +60,22 @@ type Query struct {
 
 // List returns one page of the events q selects, newest first.
 func (l *Log) List(ctx context.Context, q Query) (paging.Page[Entry], error) {
-	after, err := q.After()
+	before, err := q.BeforeID()
 	if err != nil {
 		return paging.Page[Entry]{}, err
 	}
-	var before *uuid.UUID
-	if after != "" {
-		id, err := uuid.Parse(after)
-		if err != nil {
-			return paging.Page[Entry]{}, apperr.BadRequest("cursor is not one this server gave out")
-		}
-		before = &id
+	if q.Flag != "" && q.Project == "" {
+		return paging.Page[Entry]{}, apperr.BadRequest("flag needs project: flag keys are per project")
 	}
 	if q.From != nil && q.To != nil && !q.From.Before(*q.To) {
 		return paging.Page[Entry]{}, apperr.BadRequest("from must be before to")
 	}
-	// Event IDs are UUIDv7, so ordering by ID is ordering by time.
+	// Event IDs are UUIDv7, so ordering by ID is ordering by time, by the
+	// clock of the server copy that recorded the event; from and to compare
+	// created_at, Postgres's clock. Skew between copies can disagree slightly.
+	//
+	// A flag's history is every flag that had the key in the project, found
+	// through its flag.created event, so it outlives the flag's deletion.
 	rows, err := l.pool.Query(ctx, `
 		SELECT a.id, a.created_at, a.actor_type, a.actor_id, a.actor_display, a.action,
 		       a.target_type, a.target_id, p.key, e.key, a.before, a.after, a.emergency, a.reason
@@ -87,7 +87,9 @@ func (l *Log) List(ctx context.Context, q Query) (paging.Page[Entry], error) {
 		  AND ($3 = '' OR p.key = $3)
 		  AND ($4 = '' OR e.key = $4)
 		  AND ($5 = '' OR (a.target_type = 'flag' AND a.target_id IN (
-		        SELECT f.id FROM flags f WHERE f.key = $5)))
+		        SELECT c.target_id FROM audit_events c
+		        WHERE c.tenant_id = $1 AND c.project_id = a.project_id
+		          AND c.action = 'flag.created' AND c.after->>'key' = $5)))
 		  AND ($6 = '' OR lower(a.actor_display) = lower($6))
 		  AND ($7 = '' OR a.action = $7)
 		  AND ($8::timestamptz IS NULL OR a.created_at >= $8)

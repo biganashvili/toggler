@@ -839,14 +839,15 @@ paths:
             type: string
         - name: env
           in: query
-          description: An environment key.
+          description: An environment key; without project, that key in any project.
           schema:
             type: string
         - name: flag
           in: query
           description: >
-            A flag key: only events whose target is that flag, such as its
-            value changes. Use with project, since keys are per project.
+            A flag key, which needs project (400 without it): the events of
+            every flag that had this key in the project, such as its value
+            changes, including flags since deleted.
           schema:
             type: string
         - name: actor

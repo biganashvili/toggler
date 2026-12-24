@@ -169,3 +169,26 @@ func TestEverySignedInUserCanReadTheAuditLog(t *testing.T) {
 	}
 	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/audit", nil, nil), http.StatusUnauthorized)
 }
+
+func TestAFlagsHistoryOutlivesItsDeletionAndCoversAReusedKey(t *testing.T) {
+	srv, c := adminSession(t, servertest.DefaultEnv(t))
+	shopProdSDKKey(t, srv, c)
+	mustCreate(t, srv, c, "/api/v1/projects", map[string]any{"key": "blog"})
+	mustCreate(t, srv, c, "/api/v1/projects/blog/environments", map[string]any{"key": "prod"})
+	createFlag(t, srv, c, "banner", "hi")
+	wantStatus(t, flagAction(t, srv, c, "banner", "archive"), http.StatusOK)
+	wantStatus(t, call(t, srv.URL, "DELETE", "/api/v1/projects/shop/flags/banner", nil, c), http.StatusNoContent)
+	createFlag(t, srv, c, "banner", "again")
+	mustCreate(t, srv, c, "/api/v1/projects/blog/flags", map[string]any{"key": "banner", "type": "string", "value": "blog"})
+
+	items, _ := auditPage(t, srv, c, "?project=shop&flag=banner")
+
+	if want := []string{"flag.created", "flag.deleted", "flag.archived", "flag.created"}; !reflect.DeepEqual(actions(items), want) {
+		t.Fatalf("shop/banner history = %v, want %v", actions(items), want)
+	}
+	if items[0]["target"].(map[string]any)["id"] == items[3]["target"].(map[string]any)["id"] {
+		t.Errorf("the reused key's flag has the deleted flag's id")
+	}
+	// A flag key means nothing without its project.
+	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/audit?flag=banner", nil, c), http.StatusBadRequest)
+}

@@ -149,17 +149,9 @@ func (s *Service) GetChangeRequest(ctx context.Context, id uuid.UUID) (ChangeReq
 
 // ListChangeRequests returns one page of change requests, newest first.
 func (s *Service) ListChangeRequests(ctx context.Context, q ChangeRequestQuery) (paging.Page[ChangeRequest], error) {
-	after, err := q.After()
+	before, err := q.BeforeID()
 	if err != nil {
 		return paging.Page[ChangeRequest]{}, err
-	}
-	var before *uuid.UUID
-	if after != "" {
-		id, err := uuid.Parse(after)
-		if err != nil {
-			return paging.Page[ChangeRequest]{}, apperr.BadRequest("cursor is not one this server gave out")
-		}
-		before = &id
 	}
 	if q.Status != "" && !slices.Contains(statuses, q.Status) {
 		return paging.Page[ChangeRequest]{}, apperr.BadRequest("status must be one of %v", statuses)
