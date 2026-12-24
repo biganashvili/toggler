@@ -10,7 +10,7 @@ The Helm chart runs two copies by default. It doesn't include Postgres, so creat
 kubectl create secret generic toggler-db \
   --from-literal=DATABASE_URL='postgres://user:password@host:5432/toggler'
 
-helm install toggler oci://ghcr.io/biganashvili/charts/toggler --version 0.1.0 \
+helm install toggler oci://ghcr.io/biganashvili/charts/toggler --version 0.1.1 \
   --set publicURL=https://toggler.example.com \
   --set database.existingSecret=toggler-db
 ```
@@ -25,7 +25,7 @@ Expose it with your own load balancer or the chart's `ingress` values; see [Load
 docker run -d --name toggler -p 8080:8080 \
   -e DATABASE_URL='postgres://user:password@host:5432/toggler' \
   -e PUBLIC_URL=https://toggler.example.com \
-  ghcr.io/biganashvili/toggler:0.1.0
+  ghcr.io/biganashvili/toggler:0.1.1
 ```
 
 ## Running several copies

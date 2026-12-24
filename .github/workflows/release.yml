@@ -167,6 +167,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: "{notes,chart}" # not the Docker build records
       - name: Create the GitHub release
         run: |
           {

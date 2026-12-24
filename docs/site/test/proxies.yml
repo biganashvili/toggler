@@ -1,7 +1,7 @@
 # The docs' proxy configurations in front of two more copies of the server,
 # on the database run.sh's quickstart made.
 x-toggler: &toggler
-  image: ghcr.io/biganashvili/toggler:${TOGGLER_VERSION:-0.1.0}
+  image: ghcr.io/biganashvili/toggler:${TOGGLER_VERSION:-0.1.1}
   environment:
     DATABASE_URL: postgres://toggler:toggler@postgres:5432/toggler?sslmode=disable
     PUBLIC_URL: https://toggler.example.com
