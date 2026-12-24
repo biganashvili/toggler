@@ -4,6 +4,7 @@
   --border: color-mix(in srgb, currentColor 20%, transparent);
   --danger: #c0392b;
 }
+@media (prefers-color-scheme: dark) { :root { --danger: #ff8f80; } }
 body { margin: 0; }
 .centered { min-height: 100vh; display: grid; place-items: center; padding: 1rem; box-sizing: border-box; }
 .card { display: grid; gap: 0.75rem; width: min(24rem, 100%); padding: 2rem; border: 1px solid var(--border); border-radius: 0.5rem; }
@@ -43,6 +44,8 @@ textarea { font: 0.9rem ui-monospace, monospace; padding: 0.5rem; border: 1px so
 .hint { font-size: 0.85rem; }
 .badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 1rem; border: 1px solid var(--border); font-size: 0.8rem; margin-left: 0.5rem; }
 .badge.danger, button.danger { color: var(--danger); border-color: var(--danger); }
+button.danger { background: transparent; border: 1px solid var(--danger); border-radius: 0.25rem; }
+button.danger:disabled { opacity: 0.6; }
 .lifecycle { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .flag header { display: grid; gap: 0.25rem; }
 .flag header h2, .flag header p { margin: 0; }
@@ -68,3 +71,19 @@ textarea { font: 0.9rem ui-monospace, monospace; padding: 0.5rem; border: 1px so
 .usage-chart .tooltip { position: absolute; top: 1.5rem; display: grid; gap: 0.1rem; padding: 0.4rem 0.6rem; background: Canvas; color: CanvasText; border: 1px solid var(--border); border-radius: 0.25rem; font-size: 0.85rem; white-space: nowrap; pointer-events: none; z-index: 1; }
 .usage-chart details summary { cursor: pointer; font-size: 0.85rem; }
 .toolbar input[type="number"] { width: 5rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.page > .keys { width: auto; max-width: 64rem; padding: 1rem; }
+.keys td .row { flex-wrap: nowrap; gap: 0.5rem; }
+.keys td { white-space: nowrap; }
+.keys details > * + * { margin-top: 0.5rem; }
+.keys details p { margin-bottom: 0; }
+.keys table td { vertical-align: middle; }
+.keys select { font: inherit; padding: 0.4rem; }
+.issued { display: grid; gap: 0.5rem; padding: 0.75rem; border: 1px solid #b7791f; border-radius: 0.25rem; background: color-mix(in srgb, #e6a700 12%, transparent); }
+.issued p { margin: 0; }
+.issued input { font-family: ui-monospace, monospace; }
+.snippets { display: grid; gap: 0.5rem; }
+.snippets [role="tablist"] { display: flex; gap: 0.25rem; }
+.snippets [role="tab"][aria-selected="true"] { font-weight: 600; border-bottom: 2px solid currentColor; }
+.snippets pre { margin: 0; padding: 0.75rem; overflow-x: auto; border: 1px solid var(--border); border-radius: 0.25rem; font-size: 0.85rem; }
+.keys details summary { cursor: pointer; }
