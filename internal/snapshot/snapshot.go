@@ -30,6 +30,7 @@ type Flag struct {
 // Snapshot is what one environment serves at one version.
 type Snapshot struct {
 	EnvironmentID uuid.UUID
+	Environment   string // the environment's key
 	Version       int64
 	ETag          string          // `"<env_id>-<version>"`
 	Body          []byte          // pre-serialized GET /sdk/v1/flags body (SPEC §4.1)
@@ -253,6 +254,7 @@ func New(envID uuid.UUID, envKey string, version int64, flags map[string]Flag) (
 	}
 	return &Snapshot{
 		EnvironmentID: envID,
+		Environment:   envKey,
 		Version:       version,
 		ETag:          strconv.Quote(fmt.Sprintf("%s-%d", envID, version)),
 		Body:          body,

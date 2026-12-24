@@ -138,7 +138,7 @@ func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool
 // handlers are the parts of the server that need startup to have finished.
 type handlers struct {
 	api     http.Handler // /api/v1
-	sdk     http.Handler // /sdk/v1
+	sdk     http.Handler // /sdk/v1 and /ofrep/v1
 	changes *propagate.Listener
 }
 
@@ -190,9 +190,10 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	}, nil
 }
 
-// routes serves /healthz at once, and /api/v1 and /sdk/v1 once startup has
-// finished (503 until then). /readyz is ready once startup has finished and
-// this copy is following changes with its snapshots checked (PLAN O3).
+// routes serves /healthz at once, and /api/v1, /sdk/v1 and /ofrep/v1 once
+// startup has finished (503 until then). /readyz is ready once startup has
+// finished and this copy is following changes with its snapshots checked
+// (PLAN O3).
 type routes struct {
 	mux      *http.ServeMux
 	handlers atomic.Pointer[handlers]
@@ -229,6 +230,7 @@ func newRoutes(logger *slog.Logger) *routes {
 	})
 	rt.mux.HandleFunc("/api/v1/", afterStartup(func(h *handlers) http.Handler { return h.api }))
 	rt.mux.HandleFunc("/sdk/v1/", afterStartup(func(h *handlers) http.Handler { return h.sdk }))
+	rt.mux.HandleFunc("/ofrep/v1/", afterStartup(func(h *handlers) http.Handler { return h.sdk }))
 	// The admin UI is static files, so it is served before startup finishes.
 	// A new top-level route must also join web's serverRoutes, or a mistyped
 	// path under it gets the UI page instead of a 404.

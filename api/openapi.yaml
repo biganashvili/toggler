@@ -4,7 +4,8 @@ info:
   version: 0.1.0
   summary: The simplest self-hosted feature flag service.
   description: |
-    The admin REST API (`/api/v1`) and the SDK endpoints (`/sdk/v1`).
+    The admin REST API (`/api/v1`), the SDK endpoints (`/sdk/v1`) and the
+    OpenFeature Remote Evaluation Protocol (`/ofrep/v1`).
 
     Every error is an RFC 9457 problem (`application/problem+json`). Any
     operation may also answer 429 (rate limited, with `Retry-After`), 500, or
@@ -27,6 +28,7 @@ tags:
   - name: projects
   - name: sdk-keys
   - name: sdk
+  - name: ofrep
   - name: audit
   - name: license
 
@@ -1247,6 +1249,112 @@ paths:
         "401":
           $ref: "#/components/responses/Problem"
 
+  /ofrep/v1/evaluate/flags/{key}:
+    post:
+      tags: [ofrep]
+      operationId: ofrepEvaluateFlag
+      summary: Evaluate one flag (OpenFeature Remote Evaluation Protocol).
+      description: >
+        Served from memory. The evaluation context is accepted and ignored,
+        since there is no targeting: every value is STATIC, and the variant is
+        the environment's key.
+      security:
+        - sdkKey: []
+        - ofrepApiKey: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: The flag key.
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OFREPRequest"
+      responses:
+        "200":
+          description: The flag's value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OFREPEvaluation"
+        "404":
+          description: The environment serves no flag with this key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, errorCode]
+                additionalProperties: false
+                properties:
+                  key:
+                    type: string
+                  errorCode:
+                    type: string
+                    const: FLAG_NOT_FOUND
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /ofrep/v1/evaluate/flags:
+    post:
+      tags: [ofrep]
+      operationId: ofrepEvaluateFlags
+      summary: Evaluate every flag (OpenFeature Remote Evaluation Protocol).
+      description: >
+        Served from memory, sorted by key. Send the last ETag in
+        If-None-Match to get 304 when nothing changed. The evaluation context
+        is accepted and ignored.
+      security:
+        - sdkKey: []
+        - ofrepApiKey: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OFREPRequest"
+      responses:
+        "200":
+          description: Every flag's value.
+          headers:
+            ETag:
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [flags]
+                additionalProperties: false
+                properties:
+                  flags:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/OFREPEvaluation"
+        "304":
+          description: Unchanged since the ETag sent.
+          headers:
+            ETag:
+              required: true
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
 components:
   securitySchemes:
     session:
@@ -1257,6 +1365,11 @@ components:
       type: http
       scheme: bearer
       description: An environment's SDK key.
+    ofrepApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: An environment's SDK key, as OFREP providers may send it.
 
   parameters:
     limit:
@@ -2002,6 +2115,30 @@ components:
           type: string
           format: date-time
 
+    OFREPRequest:
+      type: object
+      description: The evaluation context is accepted and ignored.
+      properties:
+        context:
+          type: object
+    OFREPEvaluation:
+      type: object
+      required: [key, value, reason, variant, metadata]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+        value:
+          description: The flag's value in the SDK key's environment.
+        reason:
+          type: string
+          const: STATIC
+        variant:
+          type: string
+          description: The environment key.
+        metadata:
+          type: object
+          additionalProperties: false
     FlagSnapshot:
       type: object
       required: [environment, version, flags]

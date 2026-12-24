@@ -103,22 +103,26 @@ func WritePing(w io.Writer) error {
 	return err
 }
 
-// authenticate finds the snapshot for the request's SDK key.
+// authenticate finds the snapshot for the request's SDK key, which comes
+// from "Authorization: Bearer <key>".
 func (h *Handler) authenticate(r *http.Request) (sdkkeys.KeyHash, *snapshot.Snapshot, bool) {
-	hash, ok := keyHash(r)
-	if !ok {
-		return hash, nil, false
+	return h.lookup(bearerKey(r))
+}
+
+func (h *Handler) lookup(key string) (sdkkeys.KeyHash, *snapshot.Snapshot, bool) {
+	if key == "" {
+		return sdkkeys.KeyHash{}, nil, false
 	}
+	hash := sdkkeys.Hash(key)
 	snap, ok := h.store.Lookup(hash, time.Now())
 	return hash, snap, ok
 }
 
-// keyHash reads the SDK key from "Authorization: Bearer <key>".
-func keyHash(r *http.Request) (sdkkeys.KeyHash, bool) {
+// bearerKey reads the key from "Authorization: Bearer <key>", or returns "".
+func bearerKey(r *http.Request) string {
 	scheme, key, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	key = strings.TrimSpace(key)
-	if !ok || !strings.EqualFold(scheme, "Bearer") || key == "" {
-		return sdkkeys.KeyHash{}, false
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
 	}
-	return sdkkeys.Hash(key), true
+	return strings.TrimSpace(key)
 }
