@@ -218,3 +218,63 @@ func TestAValueChangeRacingAnArchiveWaitsAndIsRefused(t *testing.T) {
 		t.Errorf("values after the race = %v, want prod still false", got)
 	}
 }
+
+func TestFlagsShowEachValuesRevisionForTheNextEdit(t *testing.T) {
+	srv, c := adminSession(t, servertest.DefaultEnv(t))
+	shopProdSDKKey(t, srv, c)
+	mustCreate(t, srv, c, "/api/v1/projects/shop/environments", map[string]any{"key": "staging"})
+
+	created := mustCreate(t, srv, c, "/api/v1/projects/shop/flags", map[string]any{"key": "banner", "type": "string", "value": "hi"})
+	if want := map[string]any{"prod": 1.0, "staging": 1.0}; !reflect.DeepEqual(created.Body["revisions"], want) {
+		t.Errorf("created flag revisions = %v, want %v", created.Body["revisions"], want)
+	}
+
+	wantStatus(t, setValue(t, srv, c, "banner", "prod", "hello", 1), http.StatusOK)
+	want := map[string]any{"prod": 2.0, "staging": 1.0}
+	got := call(t, srv.URL, "GET", "/api/v1/projects/shop/flags/banner", nil, c)
+	wantStatus(t, got, http.StatusOK)
+	if !reflect.DeepEqual(got.Body["revisions"], want) {
+		t.Errorf("GET flag revisions = %v, want %v", got.Body["revisions"], want)
+	}
+	_, items, _ := listFlags(t, srv, c, "")
+	if !reflect.DeepEqual(items[0]["revisions"], want) {
+		t.Errorf("listed flag revisions = %v, want %v", items[0]["revisions"], want)
+	}
+	// The revision shown is the one an edit must send.
+	wantStatus(t, setValue(t, srv, c, "banner", "prod", "hey", int(got.Body["revisions"].(map[string]any)["prod"].(float64))), http.StatusOK)
+}
+
+func TestFlagsCanBeSearchedByKeyOrNameInAnyCase(t *testing.T) {
+	srv, c := adminSession(t, servertest.DefaultEnv(t))
+	shopProdSDKKey(t, srv, c)
+	for _, f := range []map[string]any{
+		{"key": "new-checkout", "name": "New checkout"},
+		{"key": "checkout-banner", "name": "Banner"},
+		{"key": "dark-mode", "name": "Dark mode for Checkout"},
+		{"key": "search-v2", "name": "Search"},
+	} {
+		f["type"], f["value"] = "boolean", false
+		mustCreate(t, srv, c, "/api/v1/projects/shop/flags", f)
+	}
+
+	keys, _, _ := listFlags(t, srv, c, "?search=CHECKOUT")
+	if want := []string{"checkout-banner", "dark-mode", "new-checkout"}; !reflect.DeepEqual(keys, want) {
+		t.Fatalf("search=CHECKOUT = %v, want %v (key or name, any case)", keys, want)
+	}
+
+	// Search pages like any list.
+	first, _, next := listFlags(t, srv, c, "?search=checkout&limit=2")
+	rest, _, last := listFlags(t, srv, c, "?search=checkout&limit=2&cursor="+next)
+	if !reflect.DeepEqual(append(first, rest...), []string{"checkout-banner", "dark-mode", "new-checkout"}) || last != "" {
+		t.Errorf("paged search = %v then %v (next %q)", first, rest, last)
+	}
+
+	// % and _ are matched literally, not as patterns.
+	if keys, _, _ := listFlags(t, srv, c, "?search=%25"); len(keys) != 0 {
+		t.Errorf("search=%% = %v, want none", keys)
+	}
+	wantStatus(t, flagAction(t, srv, c, "dark-mode", "archive"), http.StatusOK)
+	if keys, _, _ := listFlags(t, srv, c, "?archived=true&search=checkout"); !reflect.DeepEqual(keys, []string{"dark-mode"}) {
+		t.Errorf("archived search = %v, want [dark-mode]", keys)
+	}
+}

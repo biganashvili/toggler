@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link, Navigate, Route, Routes } from "react-router";
 import { problemMessage, type Api, type User } from "./api/client";
+import { FlagPage } from "./pages/Flag";
+import { FlagsPage } from "./pages/Flags";
+import { EnvironmentsPage } from "./pages/Environments";
+import { ProjectLayout } from "./pages/Project";
+import { ProjectsPage } from "./pages/Projects";
+import { ErrorText, UNREACHABLE, useSubmit } from "./load";
+import { Session } from "./session";
 
 type State =
   | { screen: "loading" }
@@ -7,8 +15,6 @@ type State =
   | { screen: "setup" }
   | { screen: "login"; notice?: string }
   | { screen: "home"; user: User };
-
-const UNREACHABLE = "Can't reach the server. Check that it is running, then reload the page.";
 
 /**
  * The admin UI shell: the setup wizard on a new install, the login form
@@ -33,6 +39,22 @@ export function App({ api }: { api: Api }) {
     void start();
   }, [start]);
 
+  // A 401 from any call after login means the session ended (expired, or
+  // ended elsewhere): back to the login form instead of failing every action.
+  useEffect(() => {
+    const ended = {
+      onResponse({ request, response }: { request: Request; response: Response }) {
+        const path = new URL(request.url).pathname;
+        if (response.status === 401 && path !== "/api/v1/me" && path !== "/api/v1/auth/login") {
+          setState((s) => (s.screen === "home" ? { screen: "login", notice: "Your session has ended. Log in again." } : s));
+        }
+        return undefined;
+      },
+    };
+    api.use(ended);
+    return () => api.eject(ended);
+  }, [api]);
+
   switch (state.screen) {
     case "loading":
       return <Centered><p aria-busy="true">Loading…</p></Centered>;
@@ -55,24 +77,6 @@ export function App({ api }: { api: Api }) {
 
 function Centered({ children }: { children: React.ReactNode }) {
   return <main className="centered">{children}</main>;
-}
-
-/** Runs a form submission, turning thrown network errors into a message. */
-function useSubmit() {
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const submit = async (run: () => Promise<string | undefined>) => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      setError(await run());
-    } catch {
-      setError(UNREACHABLE);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { error, setError, busy, submit };
 }
 
 /** Logs in and hands over the user, or returns the reason it failed. */
@@ -132,7 +136,7 @@ function SetupWizard({
           Confirm password
           <input name="confirm" type="password" autoComplete="new-password" required />
         </label>
-        {error && <p role="alert" className="error">{error}</p>}
+        <ErrorText error={error} />
         <button type="submit" disabled={busy}>Create admin</button>
       </form>
     </Centered>
@@ -162,7 +166,7 @@ function LoginForm({ api, notice, onDone }: { api: Api; notice?: string; onDone:
           Password
           <input name="password" type="password" autoComplete="current-password" required />
         </label>
-        {error && <p role="alert" className="error">{error}</p>}
+        <ErrorText error={error} />
         <button type="submit" disabled={busy}>Log in</button>
       </form>
     </Centered>
@@ -177,21 +181,31 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
       const r = await api.POST("/api/v1/auth/logout");
       if (!r.response.ok) return problemMessage(r.error);
       onLoggedOut();
-      return undefined;
     });
 
   return (
-    <div className="shell">
-      <header>
-        <strong>Toggler</strong>
-        <span className="spacer" />
-        <span>{user.email}</span>
-        <button type="button" onClick={logout} disabled={busy}>Log out</button>
-      </header>
-      {error && <p role="alert" className="error">{error}</p>}
-      <main>
-        <p>You are signed in as {user.role} of {user.tenant.name}.</p>
-      </main>
-    </div>
+    <Session.Provider value={{ api, user }}>
+      <div className="shell">
+        <header>
+          <Link to="/projects" className="brand">Toggler</Link>
+          <span className="spacer" />
+          <span>{user.email}</span>
+          <button type="button" onClick={logout} disabled={busy}>Log out</button>
+        </header>
+        <ErrorText error={error} />
+        <main>
+          <Routes>
+            <Route path="/" element={<Navigate to="/projects" replace />} />
+            <Route path="/projects" element={<ProjectsPage />} />
+            <Route path="/projects/:project" element={<ProjectLayout />}>
+              <Route index element={<FlagsPage />} />
+              <Route path="environments" element={<EnvironmentsPage />} />
+              <Route path="flags/:flag" element={<FlagPage />} />
+            </Route>
+            <Route path="*" element={<p>There is no page here. <Link to="/projects">Go to projects</Link>.</p>} />
+          </Routes>
+        </main>
+      </div>
+    </Session.Provider>
   );
 }

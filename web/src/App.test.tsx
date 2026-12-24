@@ -1,10 +1,15 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render as rtlRender, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "./App";
 import { createApi, type User as ApiUser } from "./api/client";
 
 afterEach(cleanup);
+
+// The app runs inside a router, as main.tsx renders it.
+const render = (ui: ReactElement) => rtlRender(<MemoryRouter>{ui}</MemoryRouter>);
 
 const BASE = "http://toggler.test";
 
@@ -60,6 +65,8 @@ function fakeServer(opts: { users?: User[]; loggedInAs?: string } = {}) {
       case "POST /api/v1/auth/logout":
         session = undefined;
         return new Response(null, { status: 204 });
+      case "GET /api/v1/projects":
+        return session ? json(200, { items: [], next_cursor: null }) : problem(401, "Unauthorized", "not logged in");
       case "GET /api/v1/me":
         return session ? json(200, user(session)) : problem(401, "Unauthorized", "not logged in");
       default:

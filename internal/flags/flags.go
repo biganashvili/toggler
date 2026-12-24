@@ -66,7 +66,8 @@ type Flag struct {
 	Name        string                     `json:"name"`
 	Description string                     `json:"description"`
 	Type        Type                       `json:"type"`
-	Values      map[string]json.RawMessage `json:"values"` // by environment key
+	Values      map[string]json.RawMessage `json:"values"`    // by environment key
+	Revisions   map[string]int64           `json:"revisions"` // of each value, by environment key; an edit sends it
 	CreatedAt   time.Time                  `json:"created_at"`
 	ArchivedAt  *time.Time                 `json:"archived_at"` // nil while in use
 }
@@ -225,6 +226,7 @@ func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey str
 	f := Flag{
 		ID: uuid.Must(uuid.NewV7()), Key: nf.Key, Name: nameOr(nf.Name, nf.Key),
 		Description: nf.Description, Type: nf.Type, Values: map[string]json.RawMessage{},
+		Revisions: map[string]int64{},
 	}
 	var envIDs []uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -267,6 +269,7 @@ func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey str
 		for _, e := range envs {
 			envIDs = append(envIDs, e.ID)
 			f.Values[e.Key] = value
+			f.Revisions[e.Key] = 1
 		}
 		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "flag.created", TargetType: "flag", TargetID: f.ID, ProjectID: &projectID,
