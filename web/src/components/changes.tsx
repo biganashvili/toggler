@@ -1,5 +1,6 @@
 import type { components } from "../api/schema";
 import { showValue } from "./values";
+import { approvals } from "./text";
 
 export type ChangeRequest = components["schemas"]["ChangeRequest"];
 export type ChangeRequestStatus = components["schemas"]["ChangeRequestStatus"];
@@ -80,5 +81,5 @@ export function BeforeAfter({ before, after, beforeLabel = "Before", label = "Ch
 /** "1 of 2 approvals". */
 export function approvalCount(cr: ChangeRequest): string {
   const n = cr.reviews.filter((r) => r.decision === "approve").length;
-  return `${n} of ${cr.required_approvals} ${cr.required_approvals === 1 ? "approval" : "approvals"}`;
+  return `${n} of ${approvals(cr.required_approvals)}`;
 }

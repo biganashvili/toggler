@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { problemMessage } from "../api/client";
 import { approvalCount, changeSummary, Diff, STATUS_HELP, StatusBadge, STATUSES, statusLabel, type ChangeRequest, type ChangeRequestStatus } from "../components/changes";
-import { ErrorText, useLoad, usePaged, useSubmit } from "../load";
+import { ErrorText, LoadMore, useLoad, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
+import { when } from "../components/text";
+import { ProjectOptions, useAllProjects } from "../components/projects";
 
-const when = (t: string) => new Date(t).toLocaleString();
 
 /** The change requests inbox: pending ones by default, filterable. */
 export function ChangesPage() {
@@ -15,7 +16,7 @@ export function ChangesPage() {
   const status = params.get("status") ?? "pending";
   const project = params.get("project") ?? "";
   const env = params.get("env") ?? "";
-  const projects = useLoad(() => api.GET("/api/v1/projects", { params: { query: { limit: 500 } } }), [api]);
+  const projects = useAllProjects();
   const requests = usePaged(
     (cursor) =>
       api.GET("/api/v1/change-requests", {
@@ -62,11 +63,7 @@ export function ChangesPage() {
           Project{" "}
           <select value={project} onChange={(e) => set("project", e.target.value)}>
             <option value="">All projects</option>
-            {projects.data?.items.map((p) => (
-              <option key={p.id} value={p.key}>
-                {p.name}
-              </option>
-            ))}
+            <ProjectOptions projects={projects.data?.items} />
           </select>
         </label>
         {project && <EnvironmentFilter project={project} value={env} onChange={(v) => set("env", v)} />}
@@ -112,11 +109,7 @@ export function ChangesPage() {
           </tbody>
         </table>
       )}
-      {requests.loadMore && (
-        <button type="button" onClick={() => void requests.loadMore?.()} disabled={requests.loadingMore}>
-          Load more
-        </button>
-      )}
+      <LoadMore list={requests} />
     </div>
   );
 }

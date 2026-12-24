@@ -2,14 +2,16 @@ import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { AuditEvent } from "../api/client";
 import { BeforeAfter } from "../components/changes";
-import { ErrorText, useLoad, usePaged } from "../load";
+import { ErrorText, LoadMore, usePaged } from "../load";
 import { useSession } from "../session";
+import { when } from "../components/text";
+import { ProjectOptions, useAllProjects } from "../components/projects";
 
 /**
  * The actions the server records, to suggest in the action filter. An
  * emergency override is a flag.value.updated marked emergency.
  */
-export const ACTIONS = [
+const ACTIONS = [
   "api_token.created", "api_token.revoked",
   "change_request.applied", "change_request.approved", "change_request.cancelled", "change_request.created",
   "change_request.expired", "change_request.rejected", "change_request.stale",
@@ -25,7 +27,6 @@ export const ACTIONS = [
 const FILTERS = ["project", "env", "flag", "actor", "action", "from", "to"] as const;
 type Filter = (typeof FILTERS)[number];
 
-const when = (t: string) => new Date(t).toLocaleString();
 
 /** An ISO time as a datetime-local input shows it, in local time. */
 function toLocalInput(iso: string): string {
@@ -68,18 +69,13 @@ export function AuditPage() {
           ))}
         </ol>
       )}
-      {events.loadMore && (
-        <button type="button" onClick={() => void events.loadMore?.()} disabled={events.loadingMore}>
-          Load more
-        </button>
-      )}
+      <LoadMore list={events} />
     </div>
   );
 }
 
 function AuditFilters({ filters, onApply }: { filters: Record<Filter, string>; onApply: (p: URLSearchParams) => void }) {
-  const { api } = useSession();
-  const projects = useLoad(() => api.GET("/api/v1/projects", { params: { query: { limit: 500 } } }), [api]);
+  const projects = useAllProjects();
   const [project, setProject] = useState(filters.project);
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -101,11 +97,7 @@ function AuditFilters({ filters, onApply }: { filters: Record<Filter, string>; o
         Project
         <select name="project" value={project} onChange={(e) => setProject(e.target.value)}>
           <option value="">Any</option>
-          {projects.data?.items.map((p) => (
-            <option key={p.id} value={p.key}>
-              {p.name}
-            </option>
-          ))}
+          <ProjectOptions projects={projects.data?.items} />
         </select>
       </label>
       <label>

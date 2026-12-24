@@ -3,7 +3,7 @@ import type { FlagType } from "../api/client";
 export type { FlagType };
 
 /** Editor text parsed as a value: the value, or why it isn't one. */
-export type Parsed = { ok: true; value: unknown } | { ok: false; error: string };
+type Parsed = { ok: true; value: unknown } | { ok: false; error: string };
 
 /** The editor text for a value of type t. */
 export function toText(t: FlagType, value: unknown): string {

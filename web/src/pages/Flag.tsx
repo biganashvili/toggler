@@ -2,12 +2,13 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { problemMessage, type AuditEvent, type Environment, type Flag, type FlagValue } from "../api/client";
 import { approvalCount, changeSummary, type ChangeRequest } from "../components/changes";
-import { approvals } from "../components/text";
+import { approvals, when } from "../components/text";
 import { DEFAULT_STALE_DAYS, isStale, LastEvaluated, StaleBadge, UsageChart } from "../components/usage";
 import { parseValue, showValue, toText, ValueEditor } from "../components/values";
-import { ErrorText, useLoad, usePaged, useSubmit } from "../load";
+import { ErrorText, LoadMore, useLoad, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
+import { ConfirmInline } from "../components/confirm";
 
 
 /** One flag: its value in each environment, its lifecycle and history. */
@@ -119,13 +120,9 @@ function Lifecycle({ flag, onChanged, onRequested }: { flag: Flag; onChanged: (f
         </button>
       )}
       {archived && confirming && (
-        <span role="group" aria-label="Confirm delete">
+        <ConfirmInline label="Confirm delete" confirm="Yes, delete" busy={busy} onConfirm={remove} onCancel={() => setConfirming(false)}>
           Delete {flag.key} for good? Code still asking for it gets its default.
-          <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
-            Yes, delete
-          </button>
-          <button type="button" onClick={() => setConfirming(false)}>Cancel</button>
-        </span>
+        </ConfirmInline>
       )}
       {requested && (
         <p role="status">
@@ -362,7 +359,7 @@ function History({ flag, changes }: { flag: Flag; changes: number }) {
         <ol aria-label="History" className="plain">
           {list.items.map((e) => (
             <li key={e.id}>
-              <time dateTime={e.created_at}>{new Date(e.created_at).toLocaleString()}</time>{" "}
+              <time dateTime={e.created_at}>{when(e.created_at)}</time>{" "}
               <strong>{e.actor.display}</strong> {describe(e, envName)}
               {e.target.id !== flag.id && <span className="muted"> (an earlier flag with this key)</span>}
               {e.emergency && <span className="badge danger">emergency: {e.reason}</span>}
@@ -370,11 +367,7 @@ function History({ flag, changes }: { flag: Flag; changes: number }) {
           ))}
         </ol>
       )}
-      {list.loadMore && (
-        <button type="button" onClick={list.loadMore} disabled={list.loadingMore}>
-          Load more
-        </button>
-      )}
+      <LoadMore list={list} />
     </section>
   );
 }

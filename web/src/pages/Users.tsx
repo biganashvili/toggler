@@ -2,14 +2,36 @@ import { useState, type FormEvent } from "react";
 import { problemMessage, type User } from "../api/client";
 import type { components } from "../api/schema";
 import { ShownOnce } from "../components/secret";
-import { ErrorText, usePaged, useSubmit } from "../load";
+import { ErrorText, LoadMore, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
+import { when } from "../components/text";
+import { ConfirmInline } from "../components/confirm";
 
 type PasswordLink = components["schemas"]["PasswordLink"];
 type Role = User["role"];
 
+/** The roles, in the order they're offered, with their labels. */
+const ROLES: { value: Role; label: string }[] = [
+  { value: "member", label: "Member" },
+  { value: "admin", label: "Admin" },
+];
+
+const isRole = (v: unknown): v is Role => ROLES.some((r) => r.value === v);
+const roleLabel = (role: Role) => ROLES.find((r) => r.value === role)?.label ?? role;
+
+function RoleOptions() {
+  return (
+    <>
+      {ROLES.map((r) => (
+        <option key={r.value} value={r.value}>
+          {r.label}
+        </option>
+      ))}
+    </>
+  );
+}
+
 const byEmail = (a: User, b: User) => a.email.localeCompare(b.email);
-const when = (t: string) => new Date(t).toLocaleString();
 
 /** Admin only: the install's users. */
 export function UsersPage() {
@@ -68,11 +90,7 @@ function ManageUsers() {
           </tbody>
         </table>
       )}
-      {users.loadMore && (
-        <button type="button" onClick={() => void users.loadMore?.()} disabled={users.loadingMore}>
-          Load more
-        </button>
-      )}
+      <LoadMore list={users} />
     </div>
   );
 }
@@ -85,8 +103,10 @@ function AddUser({ onAdded }: { onAdded: (u: User, link: PasswordLink) => void }
     e.preventDefault();
     const form = e.currentTarget;
     const f = new FormData(form);
+    const role = f.get("role");
+    if (!isRole(role)) return; // the select only offers roles
     void submit(async () => {
-      const r = await api.POST("/api/v1/users", { body: { email: String(f.get("email")), role: f.get("role") as Role } });
+      const r = await api.POST("/api/v1/users", { body: { email: String(f.get("email")), role } });
       if (!r.data) return problemMessage(r.error);
       const { password_link, ...u } = r.data;
       form.reset();
@@ -105,8 +125,7 @@ function AddUser({ onAdded }: { onAdded: (u: User, link: PasswordLink) => void }
         <label>
           Role
           <select name="role" defaultValue="member">
-            <option value="member">Member</option>
-            <option value="admin">Admin</option>
+            <RoleOptions />
           </select>
         </label>
         <button type="submit" disabled={busy}>
@@ -170,13 +189,12 @@ function UserRow({ user: u, self, onChanged, onLink }: { user: User; self: boole
         {self ? (
           // Changing your own role, or disabling yourself, would lock you
           // out of this page; another admin can.
-          <span>{u.role === "admin" ? "Admin" : "Member"}</span>
+          <span>{roleLabel(u.role)}</span>
         ) : (
           <label className="inline">
             <span className="visually-hidden">Role of {u.email}</span>
-            <select value={u.role} onChange={(e) => void edit({ role: e.target.value as Role })} disabled={busy}>
-              <option value="member">Member</option>
-              <option value="admin">Admin</option>
+            <select value={u.role} onChange={(e) => isRole(e.target.value) && void edit({ role: e.target.value })} disabled={busy}>
+              <RoleOptions />
             </select>
           </label>
         )}
@@ -201,15 +219,15 @@ function UserRow({ user: u, self, onChanged, onLink }: { user: User; self: boole
           </div>
         )}
         {confirmingReset && (
-          <span role="group" aria-label={`Confirm resetting the password of ${u.email}`}>
-            Their password stops working and they are signed out at once.{" "}
-            <button type="button" className="danger" onClick={() => void reset()} disabled={busy}>
-              Yes, reset
-            </button>
-            <button type="button" onClick={() => setConfirmingReset(false)}>
-              Cancel
-            </button>
-          </span>
+          <ConfirmInline
+            label={`Confirm resetting the password of ${u.email}`}
+            confirm="Yes, reset"
+            busy={busy}
+            onConfirm={reset}
+            onCancel={() => setConfirmingReset(false)}
+          >
+            Their password stops working and they are signed out at once.
+          </ConfirmInline>
         )}
         <ErrorText error={error} />
       </td>

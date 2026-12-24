@@ -88,3 +88,13 @@ export function useSubmit() {
 export function ErrorText({ error }: { error?: string }) {
   return error ? <p role="alert" className="error">{error}</p> : null;
 }
+
+/** The "Load more" button of a paged list, shown while there is more. */
+export function LoadMore({ list }: { list: { loadMore?: () => Promise<void>; loadingMore: boolean } }) {
+  if (!list.loadMore) return null;
+  return (
+    <button type="button" onClick={() => void list.loadMore?.()} disabled={list.loadingMore}>
+      Load more
+    </button>
+  );
+}

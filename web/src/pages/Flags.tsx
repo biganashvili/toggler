@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { problemMessage, type Flag } from "../api/client";
 import { DEFAULT_STALE_DAYS, isStale, StaleBadge } from "../components/usage";
 import { parseValue, showValue, toText, ValueEditor, type FlagType } from "../components/values";
-import { ErrorText, usePaged, useSubmit } from "../load";
+import { ErrorText, LoadMore, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
 
@@ -100,11 +100,7 @@ export function FlagsPage() {
           </tbody>
         </table>
       )}
-      {list.loadMore && (
-        <button type="button" onClick={list.loadMore} disabled={list.loadingMore}>
-          Load more
-        </button>
-      )}
+      <LoadMore list={list} />
       {!archived && envs.length === 0 && (
         <p>
           Flags need an environment to hold their values. <Link to={`/projects/${project.key}/environments`}>Create an environment</Link> first.

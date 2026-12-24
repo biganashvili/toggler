@@ -6,6 +6,8 @@ import { Snippets } from "../components/snippets";
 import { ErrorText, useLoad, useSubmit } from "../load";
 import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
+import { when } from "../components/text";
+import { ConfirmInline } from "../components/confirm";
 
 type SDKKey = components["schemas"]["SDKKey"];
 
@@ -115,7 +117,6 @@ function IssuedKey({ value, onDone }: { value: string; onDone: () => void }) {
   );
 }
 
-const when = (t: string) => new Date(t).toLocaleString();
 
 function state(k: SDKKey): string {
   switch (k.status) {
@@ -187,15 +188,9 @@ function KeyRow({ sdkKey: k, env, onIssued, onChanged }: { sdkKey: SDKKey; env: 
           </div>
         )}
         {confirming && (
-          <span role="group" aria-label={`Confirm revoking ${k.prefix}`}>
-            Revoke {k.prefix}… now? Providers using it get 401 at once.{" "}
-            <button type="button" className="danger" onClick={() => void revoke()} disabled={busy}>
-              Yes, revoke
-            </button>
-            <button type="button" onClick={() => setConfirming(false)}>
-              Cancel
-            </button>
-          </span>
+          <ConfirmInline label={`Confirm revoking ${k.prefix}`} confirm="Yes, revoke" busy={busy} onConfirm={revoke} onCancel={() => setConfirming(false)}>
+            Revoke {k.prefix}… now? Providers using it get 401 at once.
+          </ConfirmInline>
         )}
         <ErrorText error={error} />
       </td>
