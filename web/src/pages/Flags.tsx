@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { problemMessage, type Flag } from "../api/client";
+import { DEFAULT_STALE_DAYS, isStale, StaleBadge } from "../components/usage";
 import { parseValue, showValue, toText, ValueEditor, type FlagType } from "../components/values";
 import { ErrorText, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
@@ -13,12 +14,22 @@ export function FlagsPage() {
   const envs = ordered(project);
   const [search, setSearch] = useState("");
   const [archived, setArchived] = useState(false);
+  const [usage, setUsage] = useState<"all" | "stale" | "used">("all");
+  const [staleText, setStaleText] = useState(String(DEFAULT_STALE_DAYS));
+  const staleInput = Number(staleText);
+  const staleValid = Number.isInteger(staleInput) && staleInput >= 1;
+  // While the threshold is being typed, keep using the last valid one.
+  const [staleDays, setStaleDays] = useState(DEFAULT_STALE_DAYS);
+  const stale = usage === "all" ? undefined : usage === "stale";
   const list = usePaged(
     (cursor) =>
       api.GET("/api/v1/projects/{project}/flags", {
-        params: { path: { project: project.key }, query: { cursor, archived, search: search || undefined } },
+        params: {
+          path: { project: project.key },
+          query: { cursor, archived, search: search || undefined, ...(stale !== undefined && { stale, stale_days: staleDays }) },
+        },
       }),
-    [api, project.key, archived, search],
+    [api, project.key, archived, search, stale, stale !== undefined && staleDays],
   );
 
   return (
@@ -29,12 +40,40 @@ export function FlagsPage() {
           <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />
           Show archived flags
         </label>
+        {!archived && (
+          <>
+            <label className="inline">
+              Usage
+              <select value={usage} onChange={(e) => setUsage(e.target.value as typeof usage)}>
+                <option value="all">All flags</option>
+                <option value="stale">Stale only</option>
+                <option value="used">In use only</option>
+              </select>
+            </label>
+            <label className="inline">
+              Stale after
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={staleText}
+                aria-invalid={!staleValid}
+                onChange={(e) => {
+                  setStaleText(e.target.value);
+                  const n = Number(e.target.value);
+                  if (Number.isInteger(n) && n >= 1) setStaleDays(n);
+                }}
+              />
+              days without evaluations
+            </label>
+          </>
+        )}
       </div>
       <ErrorText error={list.error} />
       {!list.items ? (
         !list.error && <p aria-busy="true">Loading…</p>
       ) : list.items.length === 0 ? (
-        <p>{search ? "No flags match." : archived ? "No archived flags." : "No flags yet."}</p>
+        <p>{search || stale !== undefined ? "No flags match." : archived ? "No archived flags." : "No flags yet."}</p>
       ) : (
         <table aria-label="Flags">
           <thead>
@@ -50,6 +89,7 @@ export function FlagsPage() {
               <tr key={f.id}>
                 <td>
                   <Link to={`/projects/${project.key}/flags/${f.key}`}>{f.key}</Link>
+                  {isStale(f, staleDays) && <StaleBadge days={staleDays} />}
                   {f.name !== f.key && <span className="muted">{f.name}</span>}
                 </td>
                 {envs.map((e) => (

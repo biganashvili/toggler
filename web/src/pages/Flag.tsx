@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { problemMessage, type AuditEvent, type Environment, type Flag, type FlagValue } from "../api/client";
 import { approvals } from "../components/text";
+import { DEFAULT_STALE_DAYS, isStale, LastEvaluated, StaleBadge, UsageChart } from "../components/usage";
 import { parseValue, showValue, toText, ValueEditor } from "../components/values";
 import { ErrorText, useLoad, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
@@ -30,7 +31,10 @@ export function FlagPage() {
         <h2>{f.key}</h2>
         {f.name !== f.key && <p>{f.name}</p>}
         {f.description && <p className="muted">{f.description}</p>}
-        <p className="muted">Type: {f.type}</p>
+        <p className="muted">
+          Type: {f.type}
+          {isStale(f, DEFAULT_STALE_DAYS) && <StaleBadge days={DEFAULT_STALE_DAYS} />}
+        </p>
         <Lifecycle
           flag={f}
           onChanged={(next) => {
@@ -45,6 +49,7 @@ export function FlagPage() {
           <ValueCard key={e.id} flag={f} env={e} onChanged={changed} />
         ))}
       </div>
+      <UsageSection flag={f} />
       <History flag={f} changes={changes} />
     </article>
   );
@@ -188,6 +193,26 @@ function ValueCard({ flag, env, onChanged }: { flag: Flag; env: Environment; onC
       </button>
       {notice?.kind === "status" && <p role="status">{notice.text}</p>}
       {notice?.kind === "alert" && <ErrorText error={notice.text} />}
+    </section>
+  );
+}
+
+/** When providers last evaluated the flag, and how often each day. */
+function UsageSection({ flag }: { flag: Flag }) {
+  const { api } = useSession();
+  const { project } = useProject();
+  const usage = useLoad(
+    () => api.GET("/api/v1/projects/{project}/flags/{flag}/usage", { params: { path: { project: project.key, flag: flag.key }, query: { days: 30 } } }),
+    [api, project.key, flag.key],
+  );
+  const envName = (key: string) => project.environments.find((e) => e.key === key)?.name ?? key;
+
+  return (
+    <section className="usage" aria-label="Usage">
+      <h3>Usage</h3>
+      <LastEvaluated at={flag.last_evaluated_at} />
+      <ErrorText error={usage.error} />
+      {usage.data && <UsageChart usage={usage.data} envName={envName} />}
     </section>
   );
 }
