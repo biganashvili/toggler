@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/biganashvili/toggler/internal/api"
+	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/auth"
 	"github.com/biganashvili/toggler/internal/config"
 	"github.com/biganashvili/toggler/internal/flags"
@@ -176,6 +177,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 		Auth:    auth.NewService(pool, tenant, cfg.SessionTTL, cfg.PasswordLinkTTL, cfg.PublicURL),
 		Flags:   flags.NewService(pool, tenant, envChanged, func(e flags.Emergency) { webhooks.Send(e) }),
 		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
+		Audit:   audit.NewLog(pool, tenant),
 	}
 	return &handlers{
 		api:     api.New(svc, logger, cfg.SecureCookies()),

@@ -181,7 +181,7 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 | Emergency | `PUT .../values/{e}?emergency=true` `{value, expected_revision, reason}`, admin only, `reason` required (A5) |
 | Change requests | `GET /change-requests?status=&project=&env=`, `GET /change-requests/{id}`, `POST /change-requests/{id}/approve` (applies automatically on the final required approval), `POST .../reject`, `POST .../cancel` (requester only) |
 | Usage | `GET /projects/{p}/flags/{f}/usage?days=30` |
-| Audit | `GET /audit?project=&env=&actor=&action=&from=&to=` |
+| Audit | `GET /audit?project=&env=&flag=&actor=&action=&from=&to=`, newest first, paged by cursor; any signed-in user. `flag` (a key, with `project`) selects events whose target is that flag, for its history; `actor` matches `actor.display` (a user's email) in any case; `from` is inclusive, `to` exclusive (RFC 3339) |
 | License | `GET /license`, `PUT /license` (admin) |
 | Paid (`/ee`) | `/sso/*`, `/scim/v2/*`, `/roles/*`, `/audit/export/*`, all returning `402` without a valid license |
 
