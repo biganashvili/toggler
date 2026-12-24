@@ -127,6 +127,12 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: ${{ env.HELM_VERSION }}
+      # For cosign, which doesn't read the credentials helm saves below.
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: sigstore/cosign-installer@v3
       - name: Package
         run: helm package deploy/helm/toggler --version "$VERSION" --app-version "$VERSION" -d dist
