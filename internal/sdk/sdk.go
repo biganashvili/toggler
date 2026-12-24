@@ -1,5 +1,6 @@
-// Package sdk serves the endpoints providers call (SPEC §4). Every answer
-// comes from the in-memory snapshot store, never from Postgres.
+// Package sdk serves the endpoints providers call: /sdk/v1 and OFREP
+// (SPEC §4). Every answer comes from the in-memory snapshot store, never from
+// Postgres.
 package sdk
 
 import (
@@ -13,7 +14,7 @@ import (
 // ProblemWriter writes an RFC 9457 problem response.
 type ProblemWriter func(w http.ResponseWriter, status int, detail string)
 
-// Handler serves /sdk/v1.
+// Handler serves /sdk/v1 and /ofrep/v1.
 type Handler struct {
 	store     *snapshot.Store
 	problem   ProblemWriter
@@ -22,11 +23,13 @@ type Handler struct {
 	stop      <-chan struct{} // closed when the server stops, ending streams
 }
 
-// New returns the /sdk/v1 handler. Streams end when stop is closed.
+// New returns the /sdk/v1 and /ofrep/v1 handler. Streams end when stop is closed.
 func New(store *snapshot.Store, problem ProblemWriter, heartbeat time.Duration, stop <-chan struct{}) *Handler {
 	h := &Handler{store: store, problem: problem, mux: http.NewServeMux(), heartbeat: heartbeat, stop: stop}
 	h.mux.HandleFunc("GET /sdk/v1/flags", h.flags)
 	h.mux.HandleFunc("GET /sdk/v1/stream", h.stream)
+	h.mux.HandleFunc("POST /ofrep/v1/evaluate/flags/{key}", h.ofrepFlag)
+	h.mux.HandleFunc("POST /ofrep/v1/evaluate/flags", h.ofrepFlags)
 	return h
 }
 
