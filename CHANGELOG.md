@@ -8,6 +8,15 @@ that section as the release notes (docs/releasing.md).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-24
+
+The server is the same as in 0.1.0, whose release didn't finish: its chart
+is unsigned and it has no GitHub release. Use this version instead.
+
+### Fixed
+
+- The Helm chart is signed with cosign, like the image.
+
 ## [0.1.0] - 2026-12-24
 
 The first release.
@@ -41,5 +50,6 @@ The first release.
 - **Providers** (separate repositories): Go, Node.js and Java, all passing
   the conformance suite.
 
-[Unreleased]: https://github.com/biganashvili/toggler/compare/v0.1.0...main
+[Unreleased]: https://github.com/biganashvili/toggler/compare/v0.1.1...main
+[0.1.1]: https://github.com/biganashvili/toggler/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/biganashvili/toggler/releases/tag/v0.1.0
