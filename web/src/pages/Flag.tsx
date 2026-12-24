@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { problemMessage, type AuditEvent, type Environment, type Flag, type FlagValue } from "../api/client";
+import { approvalCount, changeSummary, type ChangeRequest } from "../components/changes";
 import { approvals } from "../components/text";
 import { DEFAULT_STALE_DAYS, isStale, LastEvaluated, StaleBadge, UsageChart } from "../components/usage";
 import { parseValue, showValue, toText, ValueEditor } from "../components/values";
@@ -21,6 +22,12 @@ export function FlagPage() {
     () => api.GET("/api/v1/projects/{project}/flags/{flag}", { params: { path: { project: project.key, flag: key } } }),
     [api, project.key, key],
   );
+  // The project's pending requests, for the ones about this flag.
+  const pending = useLoad(
+    () => api.GET("/api/v1/change-requests", { params: { query: { project: project.key, status: "pending", limit: 500 } } }),
+    [api, project.key, changes],
+  );
+  const pendingFor = (env: string | null) => (pending.data?.items ?? []).filter((cr) => cr.flag === key && cr.environment === env);
 
   if (flag.error) return <ErrorText error={flag.error} />;
   if (!flag.data) return <p aria-busy="true">Loading…</p>;
@@ -43,10 +50,11 @@ export function FlagPage() {
           }}
           onRequested={changed}
         />
+        <Pending requests={pendingFor(null)} />
       </header>
       <div className="values">
         {ordered(project).map((e) => (
-          <ValueCard key={e.id} flag={f} env={e} onChanged={changed} />
+          <ValueCard key={e.id} flag={f} env={e} onChanged={changed} pending={pendingFor(e.key)} />
         ))}
       </div>
       <UsageSection flag={f} />
@@ -60,7 +68,7 @@ function Lifecycle({ flag, onChanged, onRequested }: { flag: Flag; onChanged: (f
   const { api } = useSession();
   const { project } = useProject();
   const navigate = useNavigate();
-  const [requested, setRequested] = useState<string>();
+  const [requested, setRequested] = useState<{ text: string; id: string }>();
   const [confirming, setConfirming] = useState(false);
   const { error, busy, submit } = useSubmit();
   const path = { project: project.key, flag: flag.key };
@@ -74,7 +82,10 @@ function Lifecycle({ flag, onChanged, onRequested }: { flag: Flag; onChanged: (f
           ? await api.POST("/api/v1/projects/{project}/flags/{flag}/archive", { params: { path } })
           : await api.POST("/api/v1/projects/{project}/flags/{flag}/restore", { params: { path } });
       if (r.response.status === 202) {
-        setRequested(`${action === "archive" ? "Archive" : "Restore"} request created. It applies once approved, because the project has a protected environment.`);
+        setRequested({
+          text: `${action === "archive" ? "Archive" : "Restore"} request created. It applies once approved, because the project has a protected environment.`,
+          id: (r.data as unknown as ChangeRequest).id,
+        });
         onRequested();
         return;
       }
@@ -116,17 +127,22 @@ function Lifecycle({ flag, onChanged, onRequested }: { flag: Flag; onChanged: (f
           <button type="button" onClick={() => setConfirming(false)}>Cancel</button>
         </span>
       )}
-      {requested && <p role="status">{requested}</p>}
+      {requested && (
+        <p role="status">
+          {requested.text} <Link to={`/changes/${requested.id}`}>View request</Link>
+        </p>
+      )}
       <ErrorText error={error} />
     </div>
   );
 }
 
-type Notice = { kind: "status" | "alert"; text: string } | undefined;
+type Notice = { kind: "status" | "alert"; text: string; request?: string } | undefined;
 
 /** The value in one environment: edit, then save or request the change. */
-function ValueCard({ flag, env, onChanged }: { flag: Flag; env: Environment; onChanged: () => void }) {
-  const { api } = useSession();
+function ValueCard({ flag, env, onChanged, pending }: { flag: Flag; env: Environment; onChanged: () => void; pending: ChangeRequest[] }) {
+  const { api, user } = useSession();
+  const [overriding, setOverriding] = useState(false);
   const { project } = useProject();
   const [base, setBase] = useState({ value: flag.values[env.key], revision: flag.revisions[env.key] ?? 0 });
   const [draft, setDraft] = useState(toText(flag.type, base.value));
@@ -146,7 +162,11 @@ function ValueCard({ flag, env, onChanged }: { flag: Flag; env: Environment; onC
         body: { value: parsed.value, expected_revision: base.revision, ...(env.protected && comment && { comment }) },
       });
       if (r.response.status === 202) {
-        setNotice({ kind: "status", text: `Change request created. It applies once it has ${approvals(env.required_approvals)}.` });
+        setNotice({
+          kind: "status",
+          text: `This environment is protected, so nothing changed yet: a change request was created. It applies once it has ${approvals(env.required_approvals)}.`,
+          request: (r.data as unknown as ChangeRequest).id,
+        });
         setDraft(toText(flag.type, base.value));
         setComment("");
         onChanged();
@@ -188,12 +208,118 @@ function ValueCard({ flag, env, onChanged }: { flag: Flag; env: Environment; onC
           <input value={comment} onChange={(e) => setComment(e.target.value)} disabled={archived || busy} />
         </label>
       )}
-      <button type="button" onClick={() => void save()} disabled={archived || busy || !dirty || !parsed.ok}>
-        {env.protected ? "Request change" : "Save"}
-      </button>
-      {notice?.kind === "status" && <p role="status">{notice.text}</p>}
+      <div className="row">
+        <button type="button" onClick={() => void save()} disabled={archived || busy || !dirty || !parsed.ok}>
+          {env.protected ? "Request change" : "Save"}
+        </button>
+        {env.protected && user.role === "admin" && !overriding && (
+          <button type="button" className="danger" onClick={() => setOverriding(true)} disabled={archived || busy || !dirty || !parsed.ok}>
+            Emergency override…
+          </button>
+        )}
+      </div>
+      {overriding && parsed.ok && (
+        <EmergencyOverride
+          flag={flag}
+          env={env}
+          value={parsed.value}
+          revision={base.revision}
+          onCancel={() => setOverriding(false)}
+          onDone={(v) => {
+            setOverriding(false);
+            setBase({ value: v.value, revision: v.revision });
+            setDraft(toText(flag.type, v.value));
+            setNotice({ kind: "status", text: "Overridden. The change is live, and recorded as an emergency." });
+            onChanged();
+          }}
+        />
+      )}
+      <Pending requests={pending} />
+      {notice?.kind === "status" && (
+        <p role="status">
+          {notice.text} {notice.request && <Link to={`/changes/${notice.request}`}>View request</Link>}
+        </p>
+      )}
       {notice?.kind === "alert" && <ErrorText error={notice.text} />}
     </section>
+  );
+}
+
+/** The pending change requests for a value, or for the whole flag. */
+function Pending({ requests }: { requests: ChangeRequest[] }) {
+  if (requests.length === 0) return null;
+  return (
+    <div className="pending" role="region" aria-label="Pending changes">
+      <strong>{requests.length === 1 ? "1 pending change" : `${requests.length} pending changes`}</strong>
+      <ul className="plain">
+        {requests.map((cr) => (
+          <li key={cr.id}>
+            <Link to={`/changes/${cr.id}`}>{changeSummary(cr)}</Link> <span className="muted">by {cr.requested_by.email}, {approvalCount(cr)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The admin's emergency override: applies the value at once in a protected
+ * environment, with a reason that goes in the audit log and the emergency
+ * webhook (PLAN A5).
+ */
+function EmergencyOverride({
+  flag,
+  env,
+  value,
+  revision,
+  onCancel,
+  onDone,
+}: {
+  flag: Flag;
+  env: Environment;
+  value: unknown;
+  revision: number;
+  onCancel: () => void;
+  onDone: (v: FlagValue) => void;
+}) {
+  const { api } = useSession();
+  const { project } = useProject();
+  const [reason, setReason] = useState("");
+  const { error, busy, submit } = useSubmit();
+
+  const apply = () =>
+    submit(async () => {
+      const r = await api.PUT("/api/v1/projects/{project}/flags/{flag}/values/{env}", {
+        params: { path: { project: project.key, flag: flag.key, env: env.key }, query: { emergency: true } },
+        body: { value, expected_revision: revision, reason: reason.trim() },
+      });
+      if (!r.data) return problemMessage(r.error);
+      onDone(r.data as FlagValue);
+    });
+
+  return (
+    <div className="emergency" role="dialog" aria-label={`Emergency override in ${env.name}`}>
+      <p>
+        <strong>
+          Set {flag.key} to {showValue(flag.type, value)} in {env.name} now, without approval?
+        </strong>{" "}
+        Pending requests for this value become out of date. The override is recorded as an emergency in the audit log and sent to the
+        emergency webhook.
+      </p>
+      <label>
+        Reason (required)
+        <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} required disabled={busy} />
+      </label>
+      <div className="row">
+        <button type="button" className="danger" onClick={() => void apply()} disabled={busy || reason.trim() === ""}>
+          Override now
+        </button>
+        <button type="button" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+      </div>
+      <ErrorText error={error} />
+    </div>
   );
 }
 

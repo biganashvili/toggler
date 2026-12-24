@@ -93,3 +93,30 @@ button.danger:disabled { opacity: 0.6; }
 .page form.card .row label { display: grid; gap: 0.25rem; }
 .page form.card .row { align-items: end; }
 .page > .issued { max-width: 64rem; }
+.badge.stale { color: #9a5b00; border-color: #b7791f; background: color-mix(in srgb, #e6a700 15%, transparent); }
+.badge.ok { border-color: currentColor; }
+.changes td .muted { display: block; font-size: 0.85rem; }
+.changes tr.stale td { background: color-mix(in srgb, #e6a700 8%, transparent); }
+.notice.stale { padding: 0.75rem; border: 1px solid #b7791f; border-radius: 0.25rem; background: color-mix(in srgb, #e6a700 12%, transparent); }
+.change .title h1 { font-size: 1.4rem; margin: 0; }
+.values .card { align-content: start; }
+.toolbar select { font: inherit; padding: 0.4rem; }
+.diff { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; margin: 0; max-width: 56rem; }
+.diff div { border: 1px solid var(--border); border-radius: 0.25rem; padding: 0.5rem 0.75rem; }
+.diff .before { background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.diff .after { background: color-mix(in srgb, #2f9e44 8%, transparent); }
+.diff dt { font-size: 0.85rem; opacity: 0.8; }
+.diff dd { margin: 0.25rem 0 0; }
+.diff pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0; }
+.facts dt { opacity: 0.7; }
+.facts dd { margin: 0; }
+.reviews li { padding: 0.25rem 0; }
+.reviews p { margin: 0.25rem 0 0; }
+.actions { display: grid; gap: 0.5rem; max-width: 40rem; }
+.actions label, .emergency label { display: grid; gap: 0.25rem; }
+textarea { font: inherit; padding: 0.5rem; border: 1px solid var(--border); border-radius: 0.25rem; }
+.pending { display: grid; gap: 0.25rem; padding: 0.5rem 0.75rem; border-left: 3px solid #b7791f; font-size: 0.9rem; }
+.emergency { display: grid; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--danger); border-radius: 0.25rem; background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.emergency p { margin: 0; }
+@media (prefers-color-scheme: dark) { .badge.stale { color: #f2c46b; } }
