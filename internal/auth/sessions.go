@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -66,27 +67,35 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, Sess
 		return User{}, Session{}, ErrBadCredentials
 	}
 
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return User{}, Session{}, err
-	}
-	sess := Session{
-		Token:     base64.RawURLEncoding.EncodeToString(raw),
-		ExpiresAt: time.Now().Add(s.sessionTTL).UTC().Truncate(time.Microsecond),
-	}
-	// Starting a session also clears the user's expired ones.
+	var sess Session
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1 AND expires_at <= now()", u.ID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "INSERT INTO sessions (id_hash, user_id, expires_at) VALUES ($1, $2, $3)",
-			tokenHash(sess.Token), u.ID, sess.ExpiresAt)
+		var err error
+		sess, err = s.startSession(ctx, tx, u.ID)
 		return err
 	})
 	if err != nil {
 		return User{}, Session{}, fmt.Errorf("creating session: %w", err)
 	}
 	return u, sess, nil
+}
+
+// startSession starts a session for a user the caller has authenticated,
+// and clears their expired ones.
+func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (Session, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return Session{}, err
+	}
+	sess := Session{
+		Token:     base64.RawURLEncoding.EncodeToString(raw),
+		ExpiresAt: time.Now().Add(s.sessionTTL).UTC().Truncate(time.Microsecond),
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1 AND expires_at <= now()", userID); err != nil {
+		return Session{}, err
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO sessions (id_hash, user_id, expires_at) VALUES ($1, $2, $3)",
+		tokenHash(sess.Token), userID, sess.ExpiresAt)
+	return sess, err
 }
 
 // Authenticate returns the user a session token belongs to.

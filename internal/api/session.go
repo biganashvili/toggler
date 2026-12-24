@@ -32,11 +32,16 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	h.setSession(w, sess)
+	writeJSON(w, http.StatusOK, u)
+}
+
+// setSession gives the browser the session's cookie.
+func (h *Handler) setSession(w http.ResponseWriter, sess auth.Session) {
 	c := h.sessionCookie(sess.Token)
 	c.Expires = sess.ExpiresAt
 	c.MaxAge = max(1, int(time.Until(sess.ExpiresAt).Seconds()))
 	http.SetCookie(w, c)
-	writeJSON(w, http.StatusOK, u)
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {

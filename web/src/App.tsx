@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router";
 import { problemMessage, type Api, type User } from "./api/client";
-import { Centered, LoginForm, SetPasswordForm, SetupWizard } from "./Auth";
+import { Centered, LoginForm, SetPasswordForm, SetupWizard, ssoNotice } from "./Auth";
 import { FlagPage } from "./pages/Flag";
 import { FlagsPage } from "./pages/Flags";
 import { LicenseBanner, LicensePage } from "./pages/License";
@@ -10,6 +10,7 @@ import { SDKKeysPage } from "./pages/SDKKeys";
 import { TokensPage } from "./pages/Tokens";
 import { ChangePage, ChangesPage } from "./pages/Changes";
 import { AuditPage } from "./pages/Audit";
+import { SingleSignOnPage } from "./pages/SingleSignOn";
 import { UsersPage } from "./pages/Users";
 import { ProjectLayout } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
@@ -39,6 +40,8 @@ export function App({ api }: { api: Api }) {
   // Whether the app opened on a password link; leaving it afterwards (to
   // log in) must not start over.
   const openedOnLink = useRef(linkToken !== null);
+  // Likewise why single sign-on failed, if it sent the browser here.
+  const ssoFailure = useRef(ssoNotice(location.search));
 
   const start = useCallback(async () => {
     if (openedOnLink.current) return setState({ screen: "set-password" });
@@ -47,7 +50,7 @@ export function App({ api }: { api: Api }) {
       if (me.data) return setState({ screen: "home", user: me.data });
       const setup = await api.GET("/api/v1/setup");
       if (!setup.data) return setState({ screen: "unreachable" });
-      setState(setup.data.needed ? { screen: "setup" } : { screen: "login" });
+      setState(setup.data.needed ? { screen: "setup" } : { screen: "login", notice: ssoFailure.current });
     } catch {
       setState({ screen: "unreachable" });
     }
@@ -126,6 +129,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
           <NavLink to="/changes">Changes</NavLink>
           <NavLink to="/audit">Audit log</NavLink>
           {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
+          {user.role === "admin" && <NavLink to="/sso">Single sign-on</NavLink>}
           <NavLink to="/tokens">API tokens</NavLink>
           <Link to="/license">License</Link>
           <span>{user.email}</span>
@@ -147,6 +151,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
             <Route path="/audit" element={<AuditPage />} />
             <Route path="/changes/:id" element={<ChangePage />} />
             <Route path="/users" element={<UsersPage />} />
+            <Route path="/sso" element={<SingleSignOnPage license={license.data} />} />
             <Route path="/tokens" element={<TokensPage />} />
             <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
             <Route path="*" element={<p>There is no page here. <Link to="/projects">Go to projects</Link>.</p>} />

@@ -43,8 +43,8 @@ type Handler struct {
 }
 
 // New returns the /api/v1 handler. secureCookie sets the session cookie's
-// Secure flag.
-func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
+// Secure flag. Each of extend adds a paid feature's routes.
+func New(svc Services, logger *slog.Logger, secureCookie bool, extend ...func(*Host)) *Handler {
 	h := &Handler{
 		auth: svc.Auth, flags: svc.Flags, sdkKeys: svc.SDKKeys, audit: svc.Audit, licenses: svc.Licenses,
 		logger: logger, limits: newLimits(), secureCookie: secureCookie, mux: http.NewServeMux(),
@@ -91,6 +91,9 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h.mux.Handle("DELETE /api/v1/projects/{project}/environments/{env}/sdk-keys/{id}", h.requireAdmin(h.revokeSDKKey))
 	h.mux.Handle("GET /api/v1/license", h.requireUser(h.getLicense))
 	h.mux.Handle("PUT /api/v1/license", h.requireAdmin(h.putLicense))
+	for _, add := range extend {
+		add(&Host{h})
+	}
 	h.handler = h.limitPerIP(h.requireLicense(problemForUnrouted(h.mux)))
 	return h
 }

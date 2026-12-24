@@ -32,6 +32,7 @@ tags:
   - name: ofrep
   - name: audit
   - name: license
+  - name: sso
 
 paths:
   /healthz:
@@ -1094,6 +1095,167 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/sso:
+    get:
+      tags: [sso]
+      operationId: ssoOptions
+      summary: Which ways to log in through an identity provider there are.
+      description: >
+        For the login page, so it needs no login. `oidc` is null until an
+        admin sets a provider. Paid: 402 without a license that covers `sso`.
+      responses:
+        "200":
+          description: What to offer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSOOptions"
+        "402":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/sso/oidc:
+    get:
+      tags: [sso]
+      operationId: getOIDC
+      summary: The OpenID Connect provider users may log in through. Admin only.
+      description: >
+        `provider` is null until one is set. Register `redirect_url` with the
+        provider. The client secret is never returned.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "200":
+          description: The provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OIDCSettings"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [sso]
+      operationId: setOIDC
+      summary: Set the OpenID Connect provider. Admin only.
+      description: >
+        The server reads the issuer's /.well-known/openid-configuration
+        first, and answers 422 if it can't. Audited as `sso.oidc.updated`,
+        without the client secret.
+      security:
+        - session: []
+        - apiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OIDCProviderEdit"
+      responses:
+        "200":
+          description: The provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OIDCSettings"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [sso]
+      operationId: removeOIDC
+      summary: Remove the OpenID Connect provider. Admin only.
+      description: >
+        Nobody can log in through it any more; sessions already started go
+        on. Audited as `sso.oidc.removed`.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/sso/oidc/login:
+    get:
+      tags: [sso]
+      operationId: loginWithOIDC
+      summary: Send the browser to the OpenID Connect provider to log in.
+      description: >
+        For a link in a browser, not for scripts. If the login can't start,
+        it redirects to the login page with an `sso_error` reason.
+      responses:
+        "302":
+          $ref: "#/components/responses/SSORedirect"
+        "402":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/sso/oidc/callback:
+    get:
+      tags: [sso]
+      operationId: finishOIDCLogin
+      summary: Where the OpenID Connect provider sends the browser back.
+      description: >
+        On success, starts a session and redirects to the admin UI. Otherwise
+        redirects to the login page with an `sso_error` reason.
+
+
+        A provider account's first login is matched to a user by email, which
+        the provider must report as verified. If there is no such user, one is
+        created as a member. Later logins go by the provider account alone,
+        whatever its email. Once the license is read-only, only accounts
+        already matched can log in. Limited per IP, together with password
+        logins.
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+      responses:
+        "302":
+          $ref: "#/components/responses/SSORedirect"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/audit:
     get:
       tags: [audit]
@@ -1764,7 +1926,80 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
 
+    SSORedirect:
+      description: Go to Location.
+      headers:
+        Location:
+          required: true
+          schema:
+            type: string
+        Set-Cookie:
+          schema:
+            type: string
+
   schemas:
+    SSOOptions:
+      type: object
+      additionalProperties: false
+      required: [oidc]
+      properties:
+        oidc:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [name]
+          properties:
+            name:
+              type: string
+              description: What to call the provider on the login button.
+
+    OIDCSettings:
+      type: object
+      additionalProperties: false
+      required: [provider, redirect_url]
+      properties:
+        provider:
+          oneOf:
+            - $ref: "#/components/schemas/OIDCProvider"
+            - type: "null"
+        redirect_url:
+          type: string
+          description: The redirect (callback) URL to register with the provider.
+
+    OIDCProvider:
+      type: object
+      additionalProperties: false
+      required: [name, issuer, client_id, updated_at]
+      properties:
+        name:
+          type: string
+        issuer:
+          type: string
+        client_id:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+
+    OIDCProviderEdit:
+      type: object
+      additionalProperties: false
+      required: [name, issuer, client_id]
+      properties:
+        name:
+          type: string
+          maxLength: 50
+          description: What to call the provider on the login button.
+        issuer:
+          type: string
+          description: The provider's issuer URL, exactly as it reports it. https, except on localhost.
+        client_id:
+          type: string
+        client_secret:
+          type: string
+          description: >
+            Leave it out to keep the current one. Required the first time,
+            and whenever the issuer changes.
+
     SetupStatus:
       type: object
       required: [needed]

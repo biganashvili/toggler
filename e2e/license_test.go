@@ -55,11 +55,11 @@ func access(t *testing.T, r response) map[string]string {
 	return got
 }
 
-// paidPaths is a path under each paid feature's prefix (SPEC §5). None of
-// these features is built yet, so a request the license lets through gets
-// 404 from the router.
+// paidPaths is a path under each paid feature's prefix (SPEC §5) where
+// nothing is built yet, so a request the license lets through gets 404 from
+// the router.
 var paidPaths = map[license.Feature]string{
-	license.SSO:         "/api/v1/sso/oidc",
+	license.SSO:         "/api/v1/sso/saml",
 	license.SCIM:        "/api/v1/scim/v2/Users",
 	license.Roles:       "/api/v1/roles",
 	license.AuditExport: "/api/v1/audit/export/webhook",

@@ -8,6 +8,7 @@ export const TAGS = {
   "sdk-keys": "SDK keys",
   audit: "Audit log",
   license: "License",
+  sso: "Single sign-on",
   sdk: "SDK endpoints",
   ofrep: "OFREP",
   health: "Health and metrics",

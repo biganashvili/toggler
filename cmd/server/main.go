@@ -7,12 +7,13 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/biganashvili/toggler/ee/sso"
 	"github.com/biganashvili/toggler/internal/app"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := app.Run(ctx, os.Getenv, os.Stdout)
+	code := app.Run(ctx, os.Getenv, os.Stdout, sso.Extension)
 	stop()
 	os.Exit(code)
 }
