@@ -14,10 +14,10 @@ import (
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/metrics"
+	"github.com/biganashvili/toggler/internal/pgerr"
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -121,12 +121,19 @@ type Emergency struct {
 	At          time.Time       `json:"at"`
 }
 
-// NewService returns a Service. changed is called after every change to what
-// an environment serves, emergency after every change that bypassed
-// approval.
-// Change requests reaching each status are counted in m, which may be nil.
-func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc, emergency EmergencyFunc, usageDays int, changeRequestTTL time.Duration, m *metrics.Metrics) *Service {
-	return &Service{pool: pool, tenant: tenant, changed: changed, emergency: emergency, usageDays: usageDays, crTTL: changeRequestTTL, metrics: m}
+// NewService returns a Service for the given tenant.
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, o Options) *Service {
+	return &Service{pool: pool, tenant: tenant, changed: o.Changed, emergency: o.Emergency,
+		usageDays: o.UsageRetentionDays, crTTL: o.ChangeRequestTTL, metrics: o.Metrics}
+}
+
+// Options configure a Service.
+type Options struct {
+	Changed            ChangeFunc       // told after every change to what an environment serves
+	Emergency          EmergencyFunc    // told after every change that bypassed approval
+	UsageRetentionDays int              // USAGE_RETENTION_DAYS: how far back usage goes
+	ChangeRequestTTL   time.Duration    // CHANGE_REQUEST_TTL: how long a change request waits for review
+	Metrics            *metrics.Metrics // counts change requests by status; may be nil
 }
 
 // CreateProject creates an empty project.
@@ -139,7 +146,7 @@ func (s *Service) CreateProject(ctx context.Context, by audit.Actor, key, name s
 		err := tx.QueryRow(ctx,
 			`INSERT INTO projects (id, tenant_id, key, name) VALUES ($1, $2, $3, $4) RETURNING created_at`,
 			p.ID, s.tenant.ID, p.Key, p.Name).Scan(&p.CreatedAt)
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return apperr.Conflict("a project with key %q already exists", key)
 		}
 		if err != nil {
@@ -190,7 +197,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 			 VALUES ($1, $2, $3, $4, (SELECT coalesce(max(sort_order), 0) + 1 FROM environments WHERE project_id = $2))
 			 RETURNING sort_order, created_at`,
 			e.ID, projectID, e.Key, e.Name).Scan(&e.SortOrder, &e.CreatedAt)
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return apperr.Conflict("project %q already has an environment %q", projectKey, key)
 		}
 		if err != nil {
@@ -246,7 +253,7 @@ func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey str
 			`INSERT INTO flags (id, project_id, key, type, name, description)
 			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`,
 			f.ID, projectID, f.Key, f.Type, f.Name, f.Description).Scan(&f.CreatedAt)
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return apperr.Conflict("project %q already has a flag %q", projectKey, nf.Key)
 		}
 		if err != nil {
@@ -314,11 +321,6 @@ func nameOr(name, key string) string {
 		return n
 	}
 	return key
-}
-
-func isUniqueViolation(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
 }
 
 // requiredReason trims the reason an admin gives for bypassing approval

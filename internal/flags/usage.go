@@ -38,7 +38,7 @@ func (s *Service) FlagUsage(ctx context.Context, projectKey, flagKey string, day
 	now := time.Now().UTC()
 	from := usage.FirstDay(now, days)
 	out := Usage{From: from.Format(time.DateOnly), To: now.Format(time.DateOnly), Daily: []UsageDay{}}
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := s.readTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		ref, err := s.findFlag(ctx, tx, projectKey, flagKey, false)
 		if err != nil {
 			return err

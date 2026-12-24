@@ -12,6 +12,7 @@ import (
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/paging"
+	"github.com/biganashvili/toggler/internal/pgerr"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -85,7 +86,7 @@ func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email, role st
 		err := tx.QueryRow(ctx,
 			`INSERT INTO users (id, tenant_id, email, role) VALUES ($1, $2, $3, $4) RETURNING created_at`,
 			nu.ID, s.tenant.ID, nu.Email, nu.Role).Scan(&nu.CreatedAt)
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return apperr.Conflict("a user with email %q already exists", email)
 		}
 		if err != nil {

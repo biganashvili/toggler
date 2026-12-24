@@ -27,6 +27,12 @@ func (s *Service) inTx(ctx context.Context, fn func(ctx context.Context, tx pgx.
 	return nil
 }
 
+// readTx runs fn in a read-only transaction, so what it reads is
+// consistent.
+func (s *Service) readTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error { return fn(ctx, tx) })
+}
+
 // countStatus notes n change requests reaching status in ctx's transaction.
 func countStatus(ctx context.Context, status string, n int) {
 	if c, ok := ctx.Value(countsKey{}).(statusCounts); ok {

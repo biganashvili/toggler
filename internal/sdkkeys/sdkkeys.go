@@ -104,28 +104,17 @@ type Rotation struct {
 // List returns an environment's keys, newest first, revoked and expired
 // ones included.
 func (s *Service) List(ctx context.Context, projectKey, envKey string) ([]Key, error) {
-	var envID uuid.UUID
-	err := s.pool.QueryRow(ctx,
-		`SELECT e.id FROM environments e JOIN projects p ON p.id = e.project_id
-		  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL AND e.key = $3`,
-		s.tenant.ID, projectKey, envKey).Scan(&envID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, apperr.NotFound(fmt.Sprintf("environment %q in project %q", envKey, projectKey))
-	}
+	_, envID, err := s.environment(ctx, s.pool, projectKey, envKey, false)
 	if err != nil {
 		return nil, apperr.Wrap("listing SDK keys", err)
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, prefix, created_at, expires_at, revoked_at, now() FROM sdk_keys
-		  WHERE environment_id = $1 ORDER BY created_at DESC, id DESC`, envID)
+		`SELECT `+keyColumns+` FROM sdk_keys WHERE environment_id = $1 ORDER BY created_at DESC, id DESC`, envID)
 	if err != nil {
 		return nil, apperr.Wrap("listing SDK keys", err)
 	}
 	keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Key, error) {
-		var k Key
-		var now time.Time
-		err := row.Scan(&k.ID, &k.Prefix, &k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &now)
-		k.Status = status(k, now)
+		k, _, err := scanKey(row)
 		return k, err
 	})
 	if err != nil {
@@ -138,7 +127,7 @@ func (s *Service) List(ctx context.Context, projectKey, envKey string) ([]Key, e
 func (s *Service) Create(ctx context.Context, by audit.Actor, projectKey, envKey string) (IssuedKey, error) {
 	var c IssuedKey
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		projectID, envID, err := s.environment(ctx, tx, projectKey, envKey)
+		projectID, envID, err := s.environment(ctx, tx, projectKey, envKey, true)
 		if err != nil {
 			return err
 		}
@@ -164,16 +153,14 @@ func (s *Service) Rotate(ctx context.Context, by audit.Actor, projectKey, envKey
 	}
 	var r Rotation
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		projectID, envID, err := s.environment(ctx, tx, projectKey, envKey)
+		projectID, envID, err := s.environment(ctx, tx, projectKey, envKey, true)
 		if err != nil {
 			return err
 		}
 		old := &r.Replaced
 		var now time.Time
-		err = tx.QueryRow(ctx,
-			`SELECT id, prefix, created_at, expires_at, revoked_at, now() FROM sdk_keys
-			  WHERE id = $1 AND environment_id = $2 FOR UPDATE`, id, envID).
-			Scan(&old.ID, &old.Prefix, &old.CreatedAt, &old.ExpiresAt, &old.RevokedAt, &now)
+		*old, now, err = scanKey(tx.QueryRow(ctx,
+			`SELECT `+keyColumns+` FROM sdk_keys WHERE id = $1 AND environment_id = $2 FOR UPDATE`, id, envID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.NotFound("SDK key")
 		}
@@ -237,7 +224,7 @@ func (s *Service) issue(ctx context.Context, tx pgx.Tx, by audit.Actor, projectI
 // Revoke makes a key stop working at once.
 func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey string, id uuid.UUID) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		projectID, envID, err := s.environment(ctx, tx, projectKey, envKey)
+		projectID, envID, err := s.environment(ctx, tx, projectKey, envKey, true)
 		if err != nil {
 			return err
 		}
@@ -269,13 +256,33 @@ func (s *Service) Revoke(ctx context.Context, by audit.Actor, projectKey, envKey
 	return nil
 }
 
-// environment finds an environment of this tenant and its project, sharing
-// the project's lock so the project can't be archived meanwhile.
-func (s *Service) environment(ctx context.Context, tx pgx.Tx, projectKey, envKey string) (projectID, envID uuid.UUID, err error) {
-	err = tx.QueryRow(ctx,
+// keyColumns are the columns scanKey reads, in order.
+const keyColumns = `id, prefix, created_at, expires_at, revoked_at, now()`
+
+// scanKey reads a row of keyColumns into a Key, with its status as of the
+// database's now, which it also returns.
+func scanKey(row pgx.Row) (k Key, now time.Time, err error) {
+	err = row.Scan(&k.ID, &k.Prefix, &k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &now)
+	k.Status = status(k, now)
+	return k, now, err
+}
+
+// querier is a pool or a transaction.
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// environment finds an environment of this tenant and its project. With
+// share, it shares the project's lock so the project can't be archived
+// meanwhile.
+func (s *Service) environment(ctx context.Context, db querier, projectKey, envKey string, share bool) (projectID, envID uuid.UUID, err error) {
+	lock := ""
+	if share {
+		lock = " FOR SHARE OF p"
+	}
+	err = db.QueryRow(ctx,
 		`SELECT p.id, e.id FROM environments e JOIN projects p ON p.id = e.project_id
-		  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL AND e.key = $3
-		    FOR SHARE OF p`,
+		  WHERE p.tenant_id = $1 AND p.key = $2 AND p.archived_at IS NULL AND e.key = $3`+lock,
 		s.tenant.ID, projectKey, envKey).Scan(&projectID, &envID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, uuid.Nil, apperr.NotFound(fmt.Sprintf("environment %q in project %q", envKey, projectKey))

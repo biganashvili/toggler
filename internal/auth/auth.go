@@ -15,7 +15,6 @@ import (
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -55,10 +54,16 @@ type Service struct {
 	publicURL  *url.URL
 }
 
-// NewService returns a Service for the given tenant. Sessions last
-// sessionTTL; password links last linkTTL and point at publicURL.
-func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, sessionTTL, linkTTL time.Duration, publicURL *url.URL) *Service {
-	return &Service{pool: pool, tenant: tenant, sessionTTL: sessionTTL, linkTTL: linkTTL, publicURL: publicURL}
+// Options configure a Service.
+type Options struct {
+	SessionTTL      time.Duration // SESSION_TTL: how long a session lasts
+	PasswordLinkTTL time.Duration // PASSWORD_LINK_TTL: how long a password link works
+	PublicURL       *url.URL      // PUBLIC_URL: what password links point at
+}
+
+// NewService returns a Service for the given tenant.
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, o Options) *Service {
+	return &Service{pool: pool, tenant: tenant, sessionTTL: o.SessionTTL, linkTTL: o.PasswordLinkTTL, publicURL: o.PublicURL}
 }
 
 // Setup creates the first admin. It fails with ErrAlreadySetUp once any user
@@ -144,9 +149,4 @@ func validatePassword(password string) error {
 		return apperr.Invalid("password", fmt.Sprintf("must be %d to %d characters long", minPasswordLen, maxPasswordLen))
 	}
 	return nil
-}
-
-func isUniqueViolation(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
 }

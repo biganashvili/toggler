@@ -161,7 +161,7 @@ type FlagEdit struct {
 // GetFlag returns a flag, archived or not.
 func (s *Service) GetFlag(ctx context.Context, projectKey, flagKey string) (Flag, error) {
 	var f Flag
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := s.readTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		ref, err := s.findFlag(ctx, tx, projectKey, flagKey, false)
 		if err != nil {
 			return err
