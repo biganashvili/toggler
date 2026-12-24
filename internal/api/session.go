@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/biganashvili/toggler/internal/audit"
@@ -13,6 +14,9 @@ import (
 const SessionCookie = "toggler_session"
 
 type userKey struct{}
+
+// tokenKey holds the API token a request authenticated with, if any.
+type tokenKey struct{}
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Email, Password string }
@@ -81,10 +85,29 @@ func (h *Handler) requireAdmin(next http.HandlerFunc) http.Handler {
 	})
 }
 
-// requireUser answers 401 unless the request carries a valid session.
+// requireUser answers 401 unless the request carries a valid session, or
+// an API token in "Authorization: Bearer", which acts as its owner (PLAN A6).
+// A request with an Authorization header is judged by it alone.
 func (h *Handler) requireUser(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, err := h.auth.Authenticate(r.Context(), sessionToken(r))
+		ctx := r.Context()
+		var (
+			u   auth.User
+			err error
+		)
+		if header, ok := r.Header["Authorization"]; ok {
+			plain, found := strings.CutPrefix(strings.Join(header, ","), "Bearer ")
+			if !found {
+				err = auth.ErrBadToken
+			} else {
+				var t auth.Token
+				if u, t, err = h.auth.AuthenticateToken(ctx, strings.TrimSpace(plain)); err == nil {
+					ctx = context.WithValue(ctx, tokenKey{}, t)
+				}
+			}
+		} else {
+			u, err = h.auth.Authenticate(ctx, sessionToken(r))
+		}
 		if err != nil {
 			h.fail(w, r, err)
 			return
@@ -92,7 +115,7 @@ func (h *Handler) requireUser(next http.HandlerFunc) http.Handler {
 		if !allow(w, h.limits.apiPerUser, u.ID.String()) {
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
+		next(w, r.WithContext(context.WithValue(ctx, userKey{}, u)))
 	})
 }
 
@@ -102,8 +125,19 @@ func currentUser(r *http.Request) auth.User {
 	return u
 }
 
-// actor is who is making this request, for the audit log.
+// currentToken is the API token the request authenticated with, if any.
+func currentToken(r *http.Request) (auth.Token, bool) {
+	t, ok := r.Context().Value(tokenKey{}).(auth.Token)
+	return t, ok
+}
+
+// actor is who is making this request, for the audit log. Through a token,
+// the token is the actor; it acts as its owner, whose email is shown so the
+// log's actor filter finds both (PLAN A6).
 func actor(r *http.Request) audit.Actor {
 	u := currentUser(r)
+	if t, ok := currentToken(r); ok {
+		return audit.Actor{Type: audit.ActorAPIToken, ID: t.ID, UserID: u.ID, Display: u.Email}
+	}
 	return audit.Actor{Type: audit.ActorUser, ID: u.ID, UserID: u.ID, Display: u.Email}
 }
