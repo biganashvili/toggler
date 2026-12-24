@@ -284,10 +284,13 @@ A fake server (in the main repository, shipped as a Docker image) controlled thr
 | `CHANGE_REQUEST_TTL` | `336h` | How long a change request waits for review before it expires (14 days) |
 | `CHANGE_REQUEST_EXPIRY_INTERVAL` | `1m` | How often pending requests past their expiry are moved to `expired` |
 | `LOG_LEVEL` | `info` | |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset → tracing off | |
-| `METRICS_ENABLED` | `true` | |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset → tracing off | Base URL of an OTLP/HTTP collector, e.g. `http://otel-collector:4318`; spans go to `<url>/v1/traces`. The other standard `OTEL_*` variables (`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_HEADERS`, …) apply |
+| `METRICS_ENABLED` | `true` | `false` makes `/metrics` a 404 |
 
-- **Metrics:** `ff_sdk_requests_total{endpoint,status}`, `ff_sse_connections`, `ff_snapshot_reload_seconds`, `ff_snapshot_version{env}`, `ff_change_requests_total{status}`, `ff_webhook_failures_total`, `ff_notify_reconnects_total`.
+- **Metrics:** `ff_sdk_requests_total{endpoint,status}`, `ff_sse_connections`, `ff_snapshot_reload_seconds`, `ff_snapshot_version{env}`, `ff_change_requests_total{status}`, `ff_webhook_failures_total`, `ff_notify_reconnects_total`, plus the Go runtime's and the process's.
+  - `endpoint` is the route, e.g. `/ofrep/v1/evaluate/flags/{key}`, never the raw path; a stream is counted when it ends. `env` is `<project>/<environment>`. `ff_change_requests_total` counts requests reaching each status once its transaction commits, `pending` at creation. `ff_webhook_failures_total` counts deliveries that failed after all three tries.
+  - `/metrics` is unauthenticated and served on the main listener from startup: keep it off the public internet.
+- **Tracing:** one server span per request, named by route (`GET /sdk/v1/flags`), joining a caller's W3C `traceparent`; the Postgres queries a request makes are its child spans. Background work (version checks, usage writes) is not traced. Buffered spans are sent at shutdown.
 - **Rate limiting (S2):** per-IP and per-account token buckets on `/api/v1/auth/*` and `/api/v1/*`; none on `/sdk/*` or `/ofrep/*`.
 - **Migrations:** embedded SQL, applied in order, with a Postgres advisory lock so only one copy migrates.
 - **Shipping:** multi-arch Docker image (distroless), `docker-compose.yml`, Helm chart (Deployment, Service, optional Ingress, PodDisruptionBudget, ServiceMonitor). The Helm chart does not bundle Postgres.

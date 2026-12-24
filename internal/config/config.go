@@ -50,7 +50,7 @@ func Load(getenv func(string) string) (Config, error) {
 		ChangeRequestTTL:       r.duration("CHANGE_REQUEST_TTL", 14*24*time.Hour),
 		ChangeRequestSweep:     r.duration("CHANGE_REQUEST_EXPIRY_INTERVAL", time.Minute),
 		LogLevel:               r.logLevel("LOG_LEVEL", slog.LevelInfo),
-		OTLPEndpoint:           r.optional("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		OTLPEndpoint:           r.optionalURL("OTEL_EXPORTER_OTLP_ENDPOINT"),
 		MetricsEnabled:         r.boolean("METRICS_ENABLED", true),
 	}
 	if c.EmergencyWebhookURL != "" && c.EmergencyWebhookSecret == "" {
@@ -118,6 +118,19 @@ func (r *reader) publicURL(name string) *url.URL {
 		return nil
 	}
 	return u
+}
+
+// optionalURL is an absolute http or https URL, or "" when unset.
+func (r *reader) optionalURL(name string) string {
+	v, ok := r.lookup(name)
+	if !ok {
+		return ""
+	}
+	if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		r.fail(name, fmt.Sprintf("must be an absolute http or https URL, got %q", v))
+		return ""
+	}
+	return v
 }
 
 func (r *reader) boolean(name string, def bool) bool {

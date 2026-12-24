@@ -81,7 +81,7 @@ func (s *Service) EditProject(ctx context.Context, by audit.Actor, key string, e
 		return Project{}, err
 	}
 	var p Project
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		before, err := s.readProject(ctx, tx, key, true)
 		if err != nil {
 			return err
@@ -170,7 +170,7 @@ func (s *Service) EditEnvironment(ctx context.Context, by audit.Actor, projectKe
 		edited      Environment
 		unprotected bool
 	)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, projectKey)
 		if err != nil {
 			return err
@@ -247,7 +247,7 @@ func editedName(name *string) (*string, error) {
 // the values they last had.
 func (s *Service) ArchiveProject(ctx context.Context, by audit.Actor, key string) error {
 	var envIDs []uuid.UUID
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, key)
 		if err != nil {
 			return err

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/metrics"
 	"github.com/biganashvili/toggler/internal/sdkkeys"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,7 @@ type Flag struct {
 type Snapshot struct {
 	EnvironmentID uuid.UUID
 	Environment   string // the environment's key
+	Project       string // the project's key; empty in snapshots made with New
 	Version       int64
 	ETag          string          // `"<env_id>-<version>"`
 	Body          []byte          // pre-serialized GET /sdk/v1/flags body (SPEC §4.1)
@@ -55,13 +57,28 @@ type Store struct {
 	write   sync.Mutex // serializes writers; readers never lock
 	subs    subscribers
 	expiry  *time.Timer // wakes streams when the next key expires; held with write
+	metrics *metrics.Metrics
 }
 
-// NewStore returns an empty Store; call Load before serving.
-func NewStore(pool *pgxpool.Pool) *Store {
-	s := &Store{pool: pool}
+// NewStore returns an empty Store; call Load before serving. Reload times
+// and versions go to m, which may be nil.
+func NewStore(pool *pgxpool.Pool, m *metrics.Metrics) *Store {
+	s := &Store{pool: pool, metrics: m}
 	s.current.Store(&state{snapshots: map[uuid.UUID]*Snapshot{}, keys: map[sdkkeys.KeyHash]keyEntry{}})
+	m.WatchSnapshotVersions(s.labelledVersions)
 	return s
+}
+
+// labelledVersions returns the version of every environment in memory, by
+// "<project>/<environment>": environment keys are only unique within a
+// project.
+func (s *Store) labelledVersions() map[string]int64 {
+	st := s.current.Load()
+	out := make(map[string]int64, len(st.snapshots))
+	for _, snap := range st.snapshots {
+		out[snap.Project+"/"+snap.Environment] = snap.Version
+	}
+	return out
 }
 
 // Lookup returns the snapshot for the environment an SDK key belongs to. It
@@ -115,6 +132,7 @@ func (s *Store) Load(ctx context.Context) error {
 // ReloadEnvironments rebuilds the given environments' snapshots. A snapshot
 // is never replaced by an older version, so concurrent reloads are safe.
 func (s *Store) ReloadEnvironments(ctx context.Context, ids []uuid.UUID) error {
+	start := time.Now()
 	built := make([]*Snapshot, 0, len(ids))
 	for _, id := range ids {
 		snap, err := s.build(ctx, id)
@@ -139,6 +157,7 @@ func (s *Store) ReloadEnvironments(ctx context.Context, ids []uuid.UUID) error {
 			next.snapshots[snap.EnvironmentID] = snap
 		}
 	})
+	s.metrics.SnapshotReloaded(time.Since(start))
 	s.wake(ids) // after the swap, so woken streams see the new state
 	return nil
 }
@@ -236,11 +255,11 @@ func (s *Store) build(ctx context.Context, id uuid.UUID) (*Snapshot, error) {
 }
 
 func buildIn(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*Snapshot, error) {
-	var envKey string
+	var envKey, projectKey string
 	snap := &Snapshot{EnvironmentID: id, Flags: map[string]Flag{}}
 	err := tx.QueryRow(ctx,
-		`SELECT e.key, e.version FROM environments e JOIN projects p ON p.id = e.project_id
-		  WHERE e.id = $1 AND p.archived_at IS NULL`, id).Scan(&envKey, &snap.Version)
+		`SELECT e.key, p.key, e.version FROM environments e JOIN projects p ON p.id = e.project_id
+		  WHERE e.id = $1 AND p.archived_at IS NULL`, id).Scan(&envKey, &projectKey, &snap.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -265,7 +284,12 @@ func buildIn(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*Snapshot, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return New(id, envKey, snap.Version, snap.Flags)
+	built, err := New(id, envKey, snap.Version, snap.Flags)
+	if err != nil {
+		return nil, err
+	}
+	built.Project = projectKey
+	return built, nil
 }
 
 // New builds the snapshot an environment serves at a version, with its

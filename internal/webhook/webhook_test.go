@@ -16,7 +16,7 @@ import (
 // the log it writes.
 func fast(url string) (*Sender, *bytes.Buffer) {
 	var log bytes.Buffer
-	s := New(url, "secret", slog.New(slog.NewTextHandler(&log, nil)))
+	s := New(url, "secret", slog.New(slog.NewTextHandler(&log, nil)), nil)
 	s.timeout = 50 * time.Millisecond
 	s.backoff = []time.Duration{time.Millisecond, 2 * time.Millisecond}
 	return s, &log
