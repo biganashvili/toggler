@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { problemMessage, type Environment } from "../api/client";
 import type { components } from "../api/schema";
-import { CopyButton, Snippets } from "../components/snippets";
+import { ShownOnce } from "../components/secret";
+import { Snippets } from "../components/snippets";
 import { ErrorText, useLoad, useSubmit } from "../load";
 import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
@@ -96,20 +97,21 @@ function EnvironmentKeys({ env }: { env: Environment }) {
 /** A new key, shown this once. */
 function IssuedKey({ value, onDone }: { value: string; onDone: () => void }) {
   return (
-    <div className="issued" role="region" aria-label="New SDK key">
-      <p>
-        <strong>Copy this key now.</strong> It is shown only once; Toggler keeps just its hash.
-      </p>
-      <input readOnly value={value} aria-label="SDK key" onFocus={(e) => e.currentTarget.select()} />
-      <div className="row">
-        <CopyButton text={value} label="Copy key" />
-        <CopyButton text={`export TOGGLER_SDK_KEY=${value}`} label="Copy as export line" />
-        <span className="spacer" />
-        <button type="button" onClick={onDone}>
-          I've stored it
-        </button>
-      </div>
-    </div>
+    <ShownOnce
+      title="New SDK key"
+      label="SDK key"
+      value={value}
+      note={
+        <>
+          <strong>Copy this key now.</strong> It is shown only once; Toggler keeps just its hash.
+        </>
+      }
+      copies={[
+        { label: "Copy key", text: value },
+        { label: "Copy as export line", text: `export TOGGLER_SDK_KEY=${value}` },
+      ]}
+      onDone={onDone}
+    />
   );
 }
 
