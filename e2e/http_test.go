@@ -48,7 +48,22 @@ func goCall(t *testing.T, base, method, path string, body any, cookie *http.Cook
 	return ch
 }
 
+// callWithToken sends a request as call does, authenticated by an API token
+// in "Authorization: Bearer" and no cookie.
+func callWithToken(t *testing.T, base, method, path string, body any, token string) response {
+	t.Helper()
+	r, err := send(base, method, path, body, nil, map[string]string{"Authorization": "Bearer " + token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func do(base, method, path string, body any, cookie *http.Cookie) (response, error) {
+	return send(base, method, path, body, cookie, nil)
+}
+
+func send(base, method, path string, body any, cookie *http.Cookie, headers map[string]string) (response, error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -66,6 +81,9 @@ func do(base, method, path string, body any, cookie *http.Cookie) (response, err
 	}
 	if cookie != nil {
 		req.AddCookie(cookie)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	resp, err := servertest.Client().Do(req)
 	if err != nil {

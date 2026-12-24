@@ -26,6 +26,7 @@ tags:
   - name: health
   - name: auth
   - name: projects
+  - name: api-tokens
   - name: sdk-keys
   - name: sdk
   - name: ofrep
@@ -156,6 +157,7 @@ paths:
       summary: The logged-in user.
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: The user.
@@ -195,6 +197,106 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/tokens:
+    get:
+      tags: [api-tokens]
+      operationId: listTokens
+      summary: List your own API tokens, newest first.
+      description: Revoked and expired tokens are included. Only each token's prefix is shown.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "200":
+          description: Your tokens.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/APIToken"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [api-tokens]
+      operationId: createToken
+      summary: Create an API token that acts as you.
+      description: >
+        The plain token is in this response only; just its SHA-256 is stored.
+        Send it as "Authorization: Bearer <token>" on /api/v1; it has your
+        permissions and follows your approval rules. Only a signed-in session
+        can create tokens: a token gets 403, so it can't outlive its own
+        expiry or revocation through a successor.
+      security:
+        - session: []
+        - apiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  description: What the token is for, e.g. "CI deploys".
+                expires_in:
+                  type: [integer, "null"]
+                  minimum: 1
+                  maximum: 157680000
+                  description: Seconds until the token stops working; omitted or null for never.
+      responses:
+        "201":
+          description: The new token.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedAPIToken"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/tokens/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The token's id.
+        schema:
+          type: string
+    delete:
+      tags: [api-tokens]
+      operationId: revokeToken
+      summary: Revoke one of your API tokens; it stops working at once.
+      description: Revoking a revoked token does nothing. Another user's token is not found (404).
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "204":
+          description: Revoked.
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/users:
     get:
       tags: [users]
@@ -202,6 +304,7 @@ paths:
       summary: List users, by email. Admin only.
       security:
         - session: []
+        - apiToken: []
       parameters:
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/cursor"
@@ -228,6 +331,7 @@ paths:
         not cached.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -260,10 +364,11 @@ paths:
       operationId: editUser
       summary: Change a user's role, or disable or enable them. Admin only.
       description: >
-        Disabling ends the user's sessions at once. The last enabled admin
+        Disabling ends the user's sessions at once and stops their API tokens. The last enabled admin
         can't be demoted or disabled (409).
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -302,6 +407,7 @@ paths:
         sessions end, at once. The response is not cached.
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: The new link.
@@ -327,6 +433,7 @@ paths:
       summary: List the projects in use, by key.
       security:
         - session: []
+        - apiToken: []
       parameters:
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/cursor"
@@ -347,6 +454,7 @@ paths:
       summary: Create a project.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -376,6 +484,7 @@ paths:
       summary: Read a project with its environments, in order.
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: The project.
@@ -393,6 +502,7 @@ paths:
       summary: Rename a project. Its key never changes.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -429,6 +539,7 @@ paths:
         no restore.
       security:
         - session: []
+        - apiToken: []
       responses:
         "204":
           description: Archived.
@@ -449,6 +560,7 @@ paths:
       description: A project has few environments, so this is always a single page.
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: Every environment of the project.
@@ -470,6 +582,7 @@ paths:
         project's first environment by order. Its snapshot is served at once.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -509,6 +622,7 @@ paths:
         Pending change requests there stay open.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -542,6 +656,7 @@ paths:
       summary: List a project's flags, by key.
       security:
         - session: []
+        - apiToken: []
       parameters:
         - name: archived
           in: query
@@ -596,6 +711,7 @@ paths:
         refuses flags with 409, since the value would have nowhere to live.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -628,6 +744,7 @@ paths:
       summary: Read a flag, archived or not.
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: The flag.
@@ -646,6 +763,7 @@ paths:
       description: The key and type never change. Omitted fields stay as they are.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -673,6 +791,7 @@ paths:
       summary: Permanently delete an archived flag and its values.
       security:
         - session: []
+        - apiToken: []
       responses:
         "204":
           description: Deleted.
@@ -699,6 +818,7 @@ paths:
         seconds, so the latest may take that long to appear.
       security:
         - session: []
+        - apiToken: []
       parameters:
         - name: days
           in: query
@@ -737,6 +857,7 @@ paths:
         that request.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: false
         content:
@@ -781,6 +902,7 @@ paths:
         request instead (202), as archiving does.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: false
         content:
@@ -840,6 +962,7 @@ paths:
         emergency, and is POSTed to the emergency webhook if one is set.
       security:
         - session: []
+        - apiToken: []
       parameters:
         - name: emergency
           in: query
@@ -898,6 +1021,7 @@ paths:
         and never affects flag serving (ADR-0009).
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: The license state.
@@ -918,6 +1042,7 @@ paths:
         server copy at once, and is audited as `license.installed`.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: true
         content:
@@ -954,6 +1079,7 @@ paths:
         combine; an empty or missing filter matches everything.
       security:
         - session: []
+        - apiToken: []
       parameters:
         - name: project
           in: query
@@ -1018,6 +1144,7 @@ paths:
       summary: List change requests, newest first.
       security:
         - session: []
+        - apiToken: []
       parameters:
         - name: status
           in: query
@@ -1056,6 +1183,7 @@ paths:
       summary: Read a change request with its reviews.
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: The change request.
@@ -1082,6 +1210,7 @@ paths:
         stale and this returns 409.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: false
         content:
@@ -1118,6 +1247,7 @@ paths:
         rejection ends the request.
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: false
         content:
@@ -1151,6 +1281,7 @@ paths:
       summary: Withdraw a pending change request. Requester only.
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: The cancelled change request.
@@ -1178,6 +1309,7 @@ paths:
       description: Revoked and expired keys are included. Only each key's prefix is shown.
       security:
         - session: []
+        - apiToken: []
       responses:
         "200":
           description: The keys.
@@ -1205,6 +1337,7 @@ paths:
       description: The plain key is in this response only; just its SHA-256 is stored.
       security:
         - session: []
+        - apiToken: []
       responses:
         "201":
           description: The new key.
@@ -1240,6 +1373,7 @@ paths:
       summary: Revoke an SDK key at once (admin only).
       security:
         - session: []
+        - apiToken: []
       responses:
         "204":
           description: Revoked.
@@ -1271,6 +1405,7 @@ paths:
         earlier end. A revoked or expired key can't be rotated (409).
       security:
         - session: []
+        - apiToken: []
       requestBody:
         required: false
         content:
@@ -1527,6 +1662,13 @@ components:
       type: apiKey
       in: cookie
       name: toggler_session
+    apiToken:
+      type: http
+      scheme: bearer
+      description: |
+        A personal API token (fft_…), acting as the user who owns it, with
+        the same permissions and approval rules (PLAN A6). A request with an
+        Authorization header is judged by it alone, never by the cookie.
     sdkKey:
       type: http
       scheme: bearer
@@ -2327,6 +2469,46 @@ components:
             current:
               description: The current value, when the conflict is a stale revision.
               $ref: "#/components/schemas/FlagValue"
+
+    APIToken:
+      type: object
+      required: [id, name, prefix, created_at, last_used_at, expires_at, revoked_at, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        prefix:
+          type: string
+          description: The start of the token, safe to display.
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the token last authenticated a request; null if never.
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the token stops working; null for never.
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+        status:
+          type: string
+          enum: [active, expired, revoked]
+          description: active works; expired and revoked get 401.
+    CreatedAPIToken:
+      allOf:
+        - $ref: "#/components/schemas/APIToken"
+        - type: object
+          required: [token]
+          properties:
+            token:
+              type: string
+              description: The plain token (fft_…). Shown only in this response.
 
     SDKKey:
       type: object

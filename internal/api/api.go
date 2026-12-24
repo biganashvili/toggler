@@ -55,6 +55,9 @@ func New(svc Services, logger *slog.Logger, secureCookie bool) *Handler {
 	h.mux.HandleFunc("POST /api/v1/auth/logout", h.logout)
 	h.mux.HandleFunc("POST /api/v1/auth/set-password", h.setPassword)
 	h.mux.Handle("GET /api/v1/me", h.requireUser(h.me))
+	h.mux.Handle("GET /api/v1/tokens", h.requireUser(h.listTokens))
+	h.mux.Handle("POST /api/v1/tokens", h.requireUser(h.createToken))
+	h.mux.Handle("DELETE /api/v1/tokens/{id}", h.requireUser(h.revokeToken))
 	h.mux.Handle("GET /api/v1/users", h.requireAdmin(h.listUsers))
 	h.mux.Handle("POST /api/v1/users", h.requireAdmin(h.createUser))
 	h.mux.Handle("PATCH /api/v1/users/{id}", h.requireAdmin(h.editUser))
@@ -184,7 +187,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		WriteProblem(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, apperr.ErrNotFound):
 		WriteProblem(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, auth.ErrBadCredentials), errors.Is(err, auth.ErrNoSession):
+	case errors.Is(err, auth.ErrBadCredentials), errors.Is(err, auth.ErrNoSession), errors.Is(err, auth.ErrBadToken):
 		WriteProblem(w, http.StatusUnauthorized, err.Error())
 	default:
 		h.logger.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
