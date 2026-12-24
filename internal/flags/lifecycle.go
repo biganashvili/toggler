@@ -32,12 +32,8 @@ func archiveChangeTo(archived bool) archiveChange {
 }
 
 // FlagChange is what archiving or restoring did: applied it at once, or, in
-// a project with a protected environment, requested it (PLAN A7). Exactly
-// one is set.
-type FlagChange struct {
-	Applied   *Flag
-	Requested *ChangeRequest
-}
+// a project with a protected environment, requested it (PLAN A7).
+type FlagChange = Change[Flag]
 
 // Archive stops serving a flag in every environment, keeping its values so
 // Restore can bring it back as it was (PLAN F5).

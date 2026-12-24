@@ -100,11 +100,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.handler.
 // setupStatus tells the UI whether to show the setup wizard.
 func (h *Handler) setupStatus(w http.ResponseWriter, r *http.Request) {
 	needed, err := h.auth.NeedsSetup(r.Context())
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"needed": needed})
+	h.respond(w, r, http.StatusOK, map[string]bool{"needed": needed}, err)
 }
 
 func (h *Handler) setup(w http.ResponseWriter, r *http.Request) {
@@ -117,11 +113,7 @@ func (h *Handler) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := h.auth.Setup(r.Context(), in.Email, in.Password)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, u)
+	h.respond(w, r, http.StatusCreated, u, err)
 }
 
 // problemForUnrouted answers requests that match no route (404, or 405 with

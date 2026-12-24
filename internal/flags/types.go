@@ -48,3 +48,10 @@ func (t Type) normalize(raw json.RawMessage) (json.RawMessage, error) {
 	}
 	return json.Marshal(v)
 }
+
+// Change is what a change that may need approval did: applied it at once,
+// giving the result, or requested it. Exactly one is set.
+type Change[T any] struct {
+	Applied   *T
+	Requested *ChangeRequest
+}

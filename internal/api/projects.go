@@ -14,34 +14,23 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.flags.CreateProject(r.Context(), actor(r), in.Key, in.Name)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, p)
+	h.respond(w, r, http.StatusCreated, p, err)
 }
 
 func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
-	q, err := listQuery(r)
-	if err != nil {
-		h.fail(w, r, err)
+	q := readQuery(r)
+	paged := q.page()
+	if q.err != nil {
+		h.fail(w, r, q.err)
 		return
 	}
-	page, err := h.flags.ListProjects(r.Context(), q)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
+	page, err := h.flags.ListProjects(r.Context(), paged)
+	h.respond(w, r, http.StatusOK, page, err)
 }
 
 func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
 	p, err := h.flags.GetProject(r.Context(), r.PathValue("project"))
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, p)
+	h.respond(w, r, http.StatusOK, p, err)
 }
 
 func (h *Handler) editProject(w http.ResponseWriter, r *http.Request) {
@@ -52,28 +41,16 @@ func (h *Handler) editProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.flags.EditProject(r.Context(), actor(r), r.PathValue("project"), flags.ProjectEdit{Name: in.Name})
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, p)
+	h.respond(w, r, http.StatusOK, p, err)
 }
 
 func (h *Handler) archiveProject(w http.ResponseWriter, r *http.Request) {
-	if err := h.flags.ArchiveProject(r.Context(), actor(r), r.PathValue("project")); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	h.done(w, r, h.flags.ArchiveProject(r.Context(), actor(r), r.PathValue("project")))
 }
 
 func (h *Handler) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	page, err := h.flags.ListEnvironments(r.Context(), r.PathValue("project"))
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
+	h.respond(w, r, http.StatusOK, page, err)
 }
 
 func (h *Handler) editEnvironment(w http.ResponseWriter, r *http.Request) {
@@ -98,11 +75,7 @@ func (h *Handler) editEnvironment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e, err := h.flags.EditEnvironment(r.Context(), actor(r), r.PathValue("project"), r.PathValue("env"), edit)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, e)
+	h.respond(w, r, http.StatusOK, e, err)
 }
 
 func (h *Handler) createEnvironment(w http.ResponseWriter, r *http.Request) {
@@ -112,9 +85,5 @@ func (h *Handler) createEnvironment(w http.ResponseWriter, r *http.Request) {
 	}
 	e, err := h.flags.CreateEnvironment(r.Context(), actor(r), r.PathValue("project"),
 		flags.NewEnvironment{Key: in.Key, Name: in.Name, Source: in.Source})
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, e)
+	h.respond(w, r, http.StatusCreated, e, err)
 }
