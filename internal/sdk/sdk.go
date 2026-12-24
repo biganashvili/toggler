@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/metrics"
 	"github.com/biganashvili/toggler/internal/snapshot"
 )
 
@@ -23,12 +24,14 @@ type Handler struct {
 	stop      <-chan struct{} // closed when the server stops, ending streams
 
 	usageRecorder UsageRecorder // nil drops usage reports after checking them
+	metrics       *metrics.Metrics
 }
 
 // New returns the /sdk/v1 and /ofrep/v1 handler. Streams end when stop is
-// closed. Usage reports go to usage.
-func New(store *snapshot.Store, problem ProblemWriter, heartbeat time.Duration, stop <-chan struct{}, usage UsageRecorder) *Handler {
-	h := &Handler{store: store, problem: problem, mux: http.NewServeMux(), heartbeat: heartbeat, stop: stop, usageRecorder: usage}
+// closed. Usage reports go to usage. Requests and open streams are counted
+// in m, which may be nil.
+func New(store *snapshot.Store, problem ProblemWriter, heartbeat time.Duration, stop <-chan struct{}, usage UsageRecorder, m *metrics.Metrics) *Handler {
+	h := &Handler{store: store, problem: problem, mux: http.NewServeMux(), heartbeat: heartbeat, stop: stop, usageRecorder: usage, metrics: m}
 	h.mux.HandleFunc("GET /sdk/v1/flags", h.flags)
 	h.mux.HandleFunc("GET /sdk/v1/stream", h.stream)
 	h.mux.HandleFunc("POST /sdk/v1/usage", h.usage)
@@ -37,7 +40,35 @@ func New(store *snapshot.Store, problem ProblemWriter, heartbeat time.Duration, 
 	return h
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
+// ServeHTTP serves the request and counts it by route, such as
+// /ofrep/v1/evaluate/flags/{key}: the raw path would make a label value for
+// every flag key. A stream is counted when it ends.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+	h.mux.ServeHTTP(rec, r)
+	endpoint := "unmatched"
+	if _, path, ok := strings.Cut(r.Pattern, " "); ok { // ServeMux set it on r
+		endpoint = path
+	}
+	h.metrics.SDKRequest(endpoint, rec.status)
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	if !r.wroteHeader {
+		r.status, r.wroteHeader = code, true
+	}
+	r.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer, to
+// flush server-sent events.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // flags serves the environment's snapshot, or 304 if the caller has it.
 func (h *Handler) flags(w http.ResponseWriter, r *http.Request) {

@@ -52,6 +52,8 @@ func TestInvalidSettingStopsServerWithClearError(t *testing.T) {
 		"SESSION_TTL":                    "a week",
 		"CHANGE_REQUEST_TTL":             "14d",
 		"CHANGE_REQUEST_EXPIRY_INTERVAL": "0s",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":    "collector:4318",
+		"METRICS_ENABLED":                "sometimes",
 	}
 	for name, value := range cases {
 		t.Run(name, func(t *testing.T) {

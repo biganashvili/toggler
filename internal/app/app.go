@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -18,12 +19,14 @@ import (
 	"github.com/biganashvili/toggler/internal/config"
 	"github.com/biganashvili/toggler/internal/flags"
 	"github.com/biganashvili/toggler/internal/license"
+	"github.com/biganashvili/toggler/internal/metrics"
 	"github.com/biganashvili/toggler/internal/migrate"
 	"github.com/biganashvili/toggler/internal/propagate"
 	"github.com/biganashvili/toggler/internal/sdk"
 	"github.com/biganashvili/toggler/internal/sdkkeys"
 	"github.com/biganashvili/toggler/internal/snapshot"
 	"github.com/biganashvili/toggler/internal/tenants"
+	"github.com/biganashvili/toggler/internal/tracing"
 	"github.com/biganashvili/toggler/internal/usage"
 	"github.com/biganashvili/toggler/internal/webhook"
 	"github.com/biganashvili/toggler/web"
@@ -57,7 +60,27 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 			"public_url", cfg.PublicURL.String(), "fix", "serve over https and set PUBLIC_URL to the https address")
 	}
 
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	// Metrics are off with METRICS_ENABLED=false: nil records nothing.
+	var m *metrics.Metrics
+	if cfg.MetricsEnabled {
+		m = metrics.New()
+	}
+	tr, err := tracing.New(ctx, cfg.OTLPEndpoint, buildVersion())
+	if err != nil {
+		logger.Error("setting up tracing failed", "endpoint", cfg.OTLPEndpoint, "err", err)
+		return exitConfig
+	}
+	if cfg.OTLPEndpoint != "" {
+		logger.Info("tracing on", "endpoint", cfg.OTLPEndpoint)
+	}
+
+	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("invalid DATABASE_URL", "err", err)
+		return exitConfig
+	}
+	poolCfg.ConnConfig.Tracer = tr.QueryTracer()
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		logger.Error("invalid DATABASE_URL", "err", err)
 		return exitConfig
@@ -69,8 +92,8 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 		logger.Error("listen failed", "addr", cfg.ListenAddr, "err", err)
 		return exitFailure
 	}
-	routes := newRoutes(logger)
-	srv := &http.Server{Handler: logRequests(logger, routes), ReadHeaderTimeout: 10 * time.Second}
+	routes := newRoutes(logger, m)
+	srv := &http.Server{Handler: tr.Handler(logRequests(logger, routes)), ReadHeaderTimeout: 10 * time.Second}
 	// Shutdown waits for open requests, and streams never finish on their
 	// own: end them however the server stops.
 	stopStreams := make(chan struct{})
@@ -79,9 +102,9 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 	go func() { serveErr <- srv.Serve(ln) }()
 	logger.Info("listening", "addr", ln.Addr().String())
 
-	webhooks := webhook.New(cfg.EmergencyWebhookURL, cfg.EmergencyWebhookSecret, logger)
+	webhooks := webhook.New(cfg.EmergencyWebhookURL, cfg.EmergencyWebhookSecret, logger, m)
 	usageRecorder := usage.NewRecorder(pool, logger)
-	go startupWithRetry(ctx, cfg, pool, logger, routes, stopStreams, webhooks, usageRecorder)
+	go startupWithRetry(ctx, cfg, pool, logger, routes, stopStreams, webhooks, usageRecorder, m)
 
 	code := exitOK
 	select {
@@ -104,6 +127,9 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File) int {
 	// An emergency already happened; give its webhook the rest of the
 	// shutdown time to get out.
 	webhooks.Wait(shutdownCtx)
+	if err := tr.Shutdown(shutdownCtx); err != nil {
+		logger.Error("sending the last spans at shutdown failed", "err", err)
+	}
 	logger.Info("stopped")
 	return code
 }
@@ -118,10 +144,10 @@ const (
 // that is down or not yet migrated at boot doesn't stop the process. /api/v1
 // answers 503 until then; "started" is logged when it succeeds.
 func startupWithRetry(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, rt *routes,
-	stopStreams <-chan struct{}, webhooks *webhook.Sender, usageRecorder *usage.Recorder) {
+	stopStreams <-chan struct{}, webhooks *webhook.Sender, usageRecorder *usage.Recorder, m *metrics.Metrics) {
 	delay := startupRetryFirst
 	for {
-		h, err := startup(ctx, cfg, pool, logger, stopStreams, webhooks, usageRecorder)
+		h, err := startup(ctx, cfg, pool, logger, stopStreams, webhooks, usageRecorder, m)
 		if err == nil {
 			go h.changes.Run(ctx)
 			go usageRecorder.Run(ctx)
@@ -155,7 +181,7 @@ type handlers struct {
 // startup does the work that must finish before the server is fully started,
 // and returns the handlers that depend on it.
 func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger,
-	stopStreams <-chan struct{}, webhooks *webhook.Sender, usageRecorder *usage.Recorder) (*handlers, error) {
+	stopStreams <-chan struct{}, webhooks *webhook.Sender, usageRecorder *usage.Recorder, m *metrics.Metrics) (*handlers, error) {
 	if cfg.AutoMigrate {
 		if err := migrate.Run(ctx, pool, logger); err != nil {
 			return nil, err
@@ -167,7 +193,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	if err != nil {
 		return nil, err
 	}
-	store := snapshot.NewStore(pool)
+	store := snapshot.NewStore(pool, m)
 	if err := store.Load(ctx); err != nil {
 		return nil, err
 	}
@@ -191,7 +217,7 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	}
 	svc := api.Services{
 		Auth:    auth.NewService(pool, tenant, cfg.SessionTTL, cfg.PasswordLinkTTL, cfg.PublicURL),
-		Flags:   flags.NewService(pool, tenant, envChanged, func(e flags.Emergency) { webhooks.Send(e) }, cfg.UsageRetentionDays, cfg.ChangeRequestTTL),
+		Flags:   flags.NewService(pool, tenant, envChanged, func(e flags.Emergency) { webhooks.Send(e) }, cfg.UsageRetentionDays, cfg.ChangeRequestTTL, m),
 		SDKKeys: sdkkeys.NewService(pool, tenant, keysChanged),
 		Audit:   audit.NewLog(pool, tenant),
 		// Only /api/v1 gets the license. The SDK handler below must never
@@ -200,8 +226,8 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 	}
 	return &handlers{
 		api:     api.New(svc, logger, cfg.SecureCookies()),
-		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, stopStreams, usageRecorder),
-		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval),
+		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, stopStreams, usageRecorder, m),
+		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval, m),
 		flags:   svc.Flags,
 	}, nil
 }
@@ -209,14 +235,18 @@ func startup(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, logger 
 // routes serves /healthz at once, and /api/v1, /sdk/v1 and /ofrep/v1 once
 // startup has finished (503 until then). /readyz is ready once startup has
 // finished and this copy is following changes with its snapshots checked
-// (PLAN O3).
+// (PLAN O3). /metrics is served from the start, unless metrics are off (m
+// nil), when it is a 404.
 type routes struct {
 	mux      *http.ServeMux
 	handlers atomic.Pointer[handlers]
 }
 
-func newRoutes(logger *slog.Logger) *routes {
+func newRoutes(logger *slog.Logger, m *metrics.Metrics) *routes {
 	rt := &routes{mux: http.NewServeMux()}
+	if m != nil {
+		rt.mux.Handle("GET /metrics", m.Handler())
+	}
 	rt.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
@@ -279,4 +309,13 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 		logger.Debug("http request", "method", r.Method, "path", r.URL.Path,
 			"status", rec.status, "duration_ms", time.Since(start).Milliseconds())
 	})
+}
+
+// buildVersion is the module version the binary was built at, such as
+// v1.2.0, or "(devel)" for a local build.
+func buildVersion() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		return bi.Main.Version
+	}
+	return "unknown"
 }

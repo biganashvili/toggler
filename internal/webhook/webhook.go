@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/biganashvili/toggler/internal/metrics"
 )
 
 // Sender delivers events to one URL. The zero URL sends nothing.
@@ -25,12 +27,14 @@ type Sender struct {
 	timeout     time.Duration   // per try
 	backoff     []time.Duration // before each retry; len+1 tries in all
 	inFlight    sync.WaitGroup
+	metrics     *metrics.Metrics
 }
 
 // New returns a Sender to url, signing with secret. url may be empty.
-func New(url, secret string, logger *slog.Logger) *Sender {
+// Deliveries that fail for good are counted in m, which may be nil.
+func New(url, secret string, logger *slog.Logger, m *metrics.Metrics) *Sender {
 	return &Sender{
-		url: url, secret: secret, logger: logger,
+		url: url, secret: secret, logger: logger, metrics: m,
 		// A redirect would be followed as a GET without the body: the
 		// receiver must answer the POST itself.
 		client:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -47,6 +51,7 @@ func (s *Sender) Send(event any) {
 	}
 	body, err := json.Marshal(event)
 	if err != nil {
+		s.metrics.WebhookFailed()
 		s.logger.Error("webhook delivery failed", "url", s.url, "err", err)
 		return
 	}
@@ -54,6 +59,7 @@ func (s *Sender) Send(event any) {
 	go func() {
 		defer s.inFlight.Done()
 		if err := s.deliver(body); err != nil {
+			s.metrics.WebhookFailed()
 			s.logger.Error("webhook delivery failed", "url", s.url, "tries", len(s.backoff)+1, "err", err)
 		}
 	}()

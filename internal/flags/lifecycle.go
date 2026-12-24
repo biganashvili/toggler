@@ -57,7 +57,7 @@ func (s *Service) setArchived(ctx context.Context, by audit.Actor, projectKey, f
 		change FlagChange
 		envIDs []uuid.UUID
 	)
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		ref, err := s.findFlag(ctx, tx, projectKey, flagKey, true)
 		if err != nil {
 			return err
@@ -188,7 +188,7 @@ func (s *Service) EditFlag(ctx context.Context, by audit.Actor, projectKey, flag
 		return Flag{}, err
 	}
 	var f Flag
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		ref, err := s.findFlag(ctx, tx, projectKey, flagKey, true)
 		if err != nil {
 			return err
@@ -223,7 +223,7 @@ func (s *Service) EditFlag(ctx context.Context, by audit.Actor, projectKey, flag
 // DeleteFlag permanently deletes an archived flag and its values. An
 // archived flag isn't served, so no environment's version changes.
 func (s *Service) DeleteFlag(ctx context.Context, by audit.Actor, projectKey, flagKey string) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		ref, err := s.findFlag(ctx, tx, projectKey, flagKey, true)
 		if err != nil {
 			return err

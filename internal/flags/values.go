@@ -69,7 +69,7 @@ func (s *Service) SetValue(ctx context.Context, by audit.Actor, projectKey, flag
 		change ValueChange
 		envID  uuid.UUID
 	)
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		row, value, err := s.lockForChange(ctx, tx, projectKey, flagKey, envKey, raw, expectedRevision)
 		if err != nil {
 			return err
@@ -106,7 +106,7 @@ func (s *Service) OverrideValue(ctx context.Context, by audit.Actor, projectKey,
 		row valueRow
 		v   Value
 	)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var value json.RawMessage
 		var err error
 		if row, value, err = s.lockForChange(ctx, tx, projectKey, flagKey, envKey, raw, expectedRevision); err != nil {

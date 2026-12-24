@@ -102,6 +102,7 @@ func (s *Service) requestValue(ctx context.Context, tx pgx.Tx, by audit.Actor, r
 		id, KindSetValue, row.flagID, row.envID, by.UserID, comment, row.v.Revision, row.v.Value, value, s.crTTL); err != nil {
 		return ChangeRequest{}, err
 	}
+	countStatus(ctx, StatusPending, 1)
 	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 		Action: "change_request.created", TargetType: "change_request", TargetID: id,
 		ProjectID: &row.projectID, EnvironmentID: &row.envID,
@@ -124,6 +125,7 @@ func (s *Service) requestArchive(ctx context.Context, tx pgx.Tx, by audit.Actor,
 		id, KindArchive, ref.flagID, by.UserID, comment, base, proposed, s.crTTL); err != nil {
 		return ChangeRequest{}, err
 	}
+	countStatus(ctx, StatusPending, 1)
 	if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 		Action: "change_request.created", TargetType: "change_request", TargetID: id,
 		ProjectID: &ref.projectID, Before: base, After: proposed,
@@ -186,7 +188,7 @@ func (s *Service) Approve(ctx context.Context, by audit.Actor, id uuid.UUID, com
 		stale  string
 		envIDs []uuid.UUID
 	)
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		// Every change locks what it changes before any change request:
 		// the flag row (FOR UPDATE to archive or restore, FOR SHARE with
 		// the value row FOR UPDATE to set a value), then requests. So this
@@ -221,6 +223,7 @@ func (s *Service) Approve(ctx context.Context, by audit.Actor, id uuid.UUID, com
 			id, by.UserID, StatusApplied); err != nil {
 			return err
 		}
+		countStatus(ctx, StatusApplied, 1)
 		var approvers []string
 		for _, rv := range cr.Reviews {
 			approvers = append(approvers, rv.By.Email)
@@ -314,7 +317,7 @@ func (s *Service) lockValueTarget(ctx context.Context, tx pgx.Tx, by audit.Actor
 // enough (SPEC §6 [spec decision]).
 func (s *Service) Reject(ctx context.Context, by audit.Actor, id uuid.UUID, comment string) (ChangeRequest, error) {
 	var cr ChangeRequest
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := s.review(ctx, tx, by, id, DecisionReject, comment); err != nil {
 			return err
 		}
@@ -329,7 +332,7 @@ func (s *Service) Reject(ctx context.Context, by audit.Actor, id uuid.UUID, comm
 // Cancel withdraws a pending request; only its requester may.
 func (s *Service) Cancel(ctx context.Context, by audit.Actor, id uuid.UUID) (ChangeRequest, error) {
 	var cr ChangeRequest
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		pending, err := s.lockPending(ctx, tx, id)
 		if err != nil {
 			return err
@@ -395,6 +398,7 @@ func (s *Service) resolve(ctx context.Context, tx pgx.Tx, by audit.Actor, id uui
 	if _, err := tx.Exec(ctx, `UPDATE change_requests SET status = $2 WHERE id = $1`, id, status); err != nil {
 		return err
 	}
+	countStatus(ctx, status, 1)
 	read, err := s.readRequest(ctx, tx, id)
 	if err != nil {
 		return err
@@ -416,7 +420,7 @@ var systemActor = audit.Actor{Type: audit.ActorSystem, Display: "Toggler"}
 // exactly once.
 func (s *Service) ExpireRequests(ctx context.Context) (int, error) {
 	n := 0
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`UPDATE change_requests cr SET status = $1 FROM flags f JOIN projects p ON p.id = f.project_id
 			  WHERE f.id = cr.flag_id AND p.tenant_id = $3 AND cr.status = $2 AND cr.expires_at <= now()
@@ -446,6 +450,7 @@ func (s *Service) ExpireRequests(ctx context.Context) (int, error) {
 			}
 		}
 		n = len(list)
+		countStatus(ctx, StatusExpired, n)
 		return nil
 	})
 	if err != nil {
@@ -494,6 +499,7 @@ func (s *Service) markStale(ctx context.Context, tx pgx.Tx, by audit.Actor, cond
 	if err != nil {
 		return err
 	}
+	countStatus(ctx, StatusStale, len(ended))
 	for _, cr := range ended {
 		if err := audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "change_request.stale", TargetType: "change_request", TargetID: cr.ID,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
+	"github.com/biganashvili/toggler/internal/metrics"
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -94,6 +95,7 @@ type Service struct {
 	emergency EmergencyFunc
 	usageDays int           // USAGE_RETENTION_DAYS: how far back usage goes
 	crTTL     time.Duration // CHANGE_REQUEST_TTL: how long a change request waits for review
+	metrics   *metrics.Metrics
 }
 
 // EmergencyFunc is told, after commit, of every change that bypassed
@@ -122,8 +124,9 @@ type Emergency struct {
 // NewService returns a Service. changed is called after every change to what
 // an environment serves, emergency after every change that bypassed
 // approval.
-func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc, emergency EmergencyFunc, usageDays int, changeRequestTTL time.Duration) *Service {
-	return &Service{pool: pool, tenant: tenant, changed: changed, emergency: emergency, usageDays: usageDays, crTTL: changeRequestTTL}
+// Change requests reaching each status are counted in m, which may be nil.
+func NewService(pool *pgxpool.Pool, tenant tenants.Tenant, changed ChangeFunc, emergency EmergencyFunc, usageDays int, changeRequestTTL time.Duration, m *metrics.Metrics) *Service {
+	return &Service{pool: pool, tenant: tenant, changed: changed, emergency: emergency, usageDays: usageDays, crTTL: changeRequestTTL, metrics: m}
 }
 
 // CreateProject creates an empty project.
@@ -132,7 +135,7 @@ func (s *Service) CreateProject(ctx context.Context, by audit.Actor, key, name s
 		return Project{}, err
 	}
 	p := Project{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(name, key)}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		err := tx.QueryRow(ctx,
 			`INSERT INTO projects (id, tenant_id, key, name) VALUES ($1, $2, $3, $4) RETURNING created_at`,
 			p.ID, s.tenant.ID, p.Key, p.Name).Scan(&p.CreatedAt)
@@ -166,7 +169,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, by audit.Actor, project
 	}
 	key, source := ne.Key, ne.Source
 	e := Environment{ID: uuid.Must(uuid.NewV7()), Key: key, Name: nameOr(ne.Name, key), RequiredApprovals: 1, Version: 1}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, projectKey)
 		if err != nil {
 			return err
@@ -234,7 +237,7 @@ func (s *Service) CreateFlag(ctx context.Context, by audit.Actor, projectKey str
 		Revisions: map[string]int64{},
 	}
 	var envIDs []uuid.UUID
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		projectID, err := s.lockProject(ctx, tx, projectKey)
 		if err != nil {
 			return err

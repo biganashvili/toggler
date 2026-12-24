@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/metrics"
 	"github.com/biganashvili/toggler/internal/notify"
 	"github.com/biganashvili/toggler/internal/snapshot"
 	"github.com/google/uuid"
@@ -39,11 +40,13 @@ type Listener struct {
 	logger   *slog.Logger
 	interval time.Duration // between version checks
 	synced   atomic.Bool   // listening, and the last version check succeeded
+	metrics  *metrics.Metrics
 }
 
-// New returns a Listener; start it with Run.
-func New(pool *pgxpool.Pool, store *snapshot.Store, logger *slog.Logger, interval time.Duration) *Listener {
-	return &Listener{pool: pool, store: store, logger: logger, interval: interval}
+// New returns a Listener; start it with Run. Reconnects are counted in m,
+// which may be nil.
+func New(pool *pgxpool.Pool, store *snapshot.Store, logger *slog.Logger, interval time.Duration, m *metrics.Metrics) *Listener {
+	return &Listener{pool: pool, store: store, logger: logger, interval: interval, metrics: m}
 }
 
 // Ready reports whether the listener is connected and the snapshots were
@@ -65,6 +68,7 @@ func (l *Listener) Run(ctx context.Context) {
 		if synced {
 			delay = reconnectFirst
 		}
+		l.metrics.NotifyReconnected()
 		l.logger.Error("change notifications lost, reconnecting", "err", err, "retry_in", delay.String())
 		select {
 		case <-ctx.Done():
