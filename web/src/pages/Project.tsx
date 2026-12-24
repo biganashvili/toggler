@@ -6,7 +6,7 @@ import { useSession } from "../session";
 
 /** A project's header and tabs; the tab's page renders below. */
 export function ProjectLayout() {
-  const { api } = useSession();
+  const { api, user } = useSession();
   const { project = "" } = useParams();
   const detail = useLoad(() => api.GET("/api/v1/projects/{project}", { params: { path: { project } } }), [api, project]);
 
@@ -18,6 +18,7 @@ export function ProjectLayout() {
       <nav className="tabs" aria-label="Project">
         <NavLink to={`/projects/${project}`} end>Flags</NavLink>
         <NavLink to={`/projects/${project}/environments`}>Environments</NavLink>
+        {user.role === "admin" && <NavLink to={`/projects/${project}/sdk-keys`}>SDK keys</NavLink>}
       </nav>
       <Outlet context={{ project: detail.data, reloadProject: detail.reload, setProject: detail.setData } satisfies ProjectContext} />
     </section>

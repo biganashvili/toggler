@@ -5,6 +5,7 @@ import { FlagPage } from "./pages/Flag";
 import { FlagsPage } from "./pages/Flags";
 import { LicenseBanner, LicensePage } from "./pages/License";
 import { EnvironmentsPage } from "./pages/Environments";
+import { SDKKeysPage } from "./pages/SDKKeys";
 import { ProjectLayout } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
 import { ErrorText, UNREACHABLE, useLoad, useSubmit } from "./load";
@@ -205,6 +206,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
             <Route path="/projects/:project" element={<ProjectLayout />}>
               <Route index element={<FlagsPage />} />
               <Route path="environments" element={<EnvironmentsPage />} />
+              <Route path="sdk-keys" element={<SDKKeysPage />} />
               <Route path="flags/:flag" element={<FlagPage />} />
             </Route>
             <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
