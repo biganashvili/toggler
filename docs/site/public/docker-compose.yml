@@ -16,7 +16,7 @@ services:
       retries: 30
 
   toggler:
-    image: ghcr.io/biganashvili/toggler:${TOGGLER_VERSION:-0.1.0}
+    image: ghcr.io/biganashvili/toggler:${TOGGLER_VERSION:-0.1.1}
     depends_on:
       postgres:
         condition: service_healthy
