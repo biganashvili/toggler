@@ -6,7 +6,6 @@
 package fakeserver
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -302,30 +301,19 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 // UsageReport is the body of POST /sdk/v1/usage (SPEC §4.3).
-type UsageReport struct {
-	WindowStart time.Time        `json:"window_start"`
-	WindowEnd   time.Time        `json:"window_end"`
-	Flags       map[string]int64 `json:"flags"`
-}
+type UsageReport = sdk.UsageReport
 
 func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 	if !s.gate(w, r) {
 		return
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, sdk.MaxUsageReportBytes))
 	if err != nil {
 		problem(w, http.StatusRequestEntityTooLarge, "the body can be at most 1 MB")
 		return
 	}
-	var report UsageReport
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&report); err != nil {
-		problem(w, http.StatusBadRequest, "not a usage report (SPEC §4.3): "+err.Error())
-		return
-	}
-	if report.Flags == nil || report.WindowStart.IsZero() || report.WindowEnd.IsZero() || report.WindowEnd.Before(report.WindowStart) {
-		problem(w, http.StatusBadRequest, "a usage report needs window_start ≤ window_end and flags (SPEC §4.3)")
+	if _, err := sdk.ParseUsageReport(raw); err != nil {
+		problem(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.mu.Lock()

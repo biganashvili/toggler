@@ -101,7 +101,7 @@ export const anEnv = (o: Partial<Environment> = {}): Environment => ({
 
 export const aFlag = (o: Partial<Flag> = {}): Flag => ({
   id: id(), key: "new-checkout", name: "New checkout", description: "", type: "boolean",
-  values: { prod: false }, revisions: { prod: 1 }, created_at: T0, archived_at: null, ...o,
+  values: { prod: false }, revisions: { prod: 1 }, created_at: T0, archived_at: null, last_evaluated_at: null, ...o,
 });
 
 export const anEvent = (o: Partial<AuditEvent> = {}): AuditEvent => ({

@@ -21,13 +21,17 @@ type Handler struct {
 	mux       *http.ServeMux
 	heartbeat time.Duration   // between ": ping" comments on streams
 	stop      <-chan struct{} // closed when the server stops, ending streams
+
+	usageRecorder UsageRecorder // nil drops usage reports after checking them
 }
 
-// New returns the /sdk/v1 and /ofrep/v1 handler. Streams end when stop is closed.
-func New(store *snapshot.Store, problem ProblemWriter, heartbeat time.Duration, stop <-chan struct{}) *Handler {
-	h := &Handler{store: store, problem: problem, mux: http.NewServeMux(), heartbeat: heartbeat, stop: stop}
+// New returns the /sdk/v1 and /ofrep/v1 handler. Streams end when stop is
+// closed. Usage reports go to usage.
+func New(store *snapshot.Store, problem ProblemWriter, heartbeat time.Duration, stop <-chan struct{}, usage UsageRecorder) *Handler {
+	h := &Handler{store: store, problem: problem, mux: http.NewServeMux(), heartbeat: heartbeat, stop: stop, usageRecorder: usage}
 	h.mux.HandleFunc("GET /sdk/v1/flags", h.flags)
 	h.mux.HandleFunc("GET /sdk/v1/stream", h.stream)
+	h.mux.HandleFunc("POST /sdk/v1/usage", h.usage)
 	h.mux.HandleFunc("POST /ofrep/v1/evaluate/flags/{key}", h.ofrepFlag)
 	h.mux.HandleFunc("POST /ofrep/v1/evaluate/flags", h.ofrepFlags)
 	return h
