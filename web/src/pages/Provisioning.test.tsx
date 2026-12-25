@@ -58,7 +58,7 @@ it("points to the license while locked, and says what stops while read-only", as
   cleanup();
 
   renderApp(scripted({ ...licensed("read_only"), "GET /api/v1/scim/token": () => json(200, "SCIMSettings", { base_url, token }) }).api, "/provisioning");
-  expect(await screen.findByText(/can't change users any more/)).toBeTruthy();
+  expect(await screen.findByText(/can still disable and delete users/)).toBeTruthy();
   await screen.findByLabelText("SCIM base URL");
   expect(screen.queryByRole("button", { name: /token/i })).toBeNull();
 });

@@ -37,7 +37,7 @@ func Extension(d app.Deps, host *api.Host) {
 	host.HandleAdmin("PUT "+samlPath, h.putSAML)
 	host.HandleAdmin("DELETE "+samlPath, h.removeSAML)
 	host.HandlePublic("GET "+samlPath+"/login", h.loginSAML)
-	host.HandleSignIn("POST "+acsPath, h.acs)
+	host.HandleUngatedWrite("POST "+acsPath, h.acs)
 }
 
 type handler struct {

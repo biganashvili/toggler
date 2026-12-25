@@ -36,4 +36,4 @@ Names, groups and other attributes are accepted and ignored.
 
 ## When the license expires
 
-For 30 days nothing changes. After that, the provider's changes are refused with `402`. **That includes disabling people who leave**, so do that by hand under **Users** until you install a new license.
+For 30 days nothing changes. After that, the provider can still disable and delete users, so people who leave are shut out. Adding users, enabling them again and other changes are refused with `402` until you install a new license.

@@ -41,7 +41,7 @@ type Handler struct {
 	mux          *http.ServeMux
 	handler      http.Handler
 
-	signInPaths map[string]bool // paid sign-ins, let through by a read-only license
+	ungatedWrites map[string]bool // route patterns that a read-only license lets through
 }
 
 // New returns the /api/v1 handler. secureCookie sets the session cookie's
@@ -50,7 +50,7 @@ func New(svc Services, logger *slog.Logger, secureCookie bool, extend ...func(*H
 	h := &Handler{
 		auth: svc.Auth, flags: svc.Flags, sdkKeys: svc.SDKKeys, audit: svc.Audit, licenses: svc.Licenses,
 		logger: logger, limits: newLimits(), secureCookie: secureCookie, mux: http.NewServeMux(),
-		signInPaths: map[string]bool{},
+		ungatedWrites: map[string]bool{},
 	}
 	h.mux.HandleFunc("GET /api/v1/setup", h.setupStatus)
 	h.mux.HandleFunc("POST /api/v1/setup", h.setup)

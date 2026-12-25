@@ -13,8 +13,9 @@ info:
 
     Paid features live under /api/v1/sso, /api/v1/scim, /api/v1/roles
     and /api/v1/audit/export. Every request there answers 402 unless the
-    installed license covers the feature, and every write but logging in
-    answers 402 once the license is read-only (see GET /api/v1/license).
+    installed license covers the feature, and every write answers 402
+    once the license is read-only (see GET /api/v1/license), except logging
+    in, and disabling or deleting users through SCIM.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -1588,7 +1589,8 @@ paths:
       description: >
         Setting `active` to false disables the user and ends their sessions.
         Leaving it out changes nothing about it. The last enabled admin can't
-        be disabled (409).
+        be disabled (409). Once the license is read-only, a request that
+        disables the user does only that, and any other answers 402.
       security:
         - scimToken: []
       requestBody:

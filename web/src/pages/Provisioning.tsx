@@ -61,7 +61,7 @@ function Settings({ readOnly }: { readOnly: boolean }) {
         once.
       </p>
       {readOnly && (
-        <p role="status">The license has expired: your identity provider can't change users any more. Disable people who leave under Users.</p>
+        <p role="status">The license has expired: your identity provider can still disable and delete users, but not add or change them.</p>
       )}
       <ErrorText error={settings.error} />
       {s && (

@@ -102,7 +102,7 @@ func paidFeature(path string) (license.Feature, bool) {
 
 // requireLicense answers 402 on a paid route unless the current license
 // covers its feature, and on any write once the license is read-only, except
-// signing in, which decides for itself (Host.HandleSignIn).
+// on routes that decide for themselves (Host.HandleUngatedWrite).
 // Nothing else looks at the license: above all, not flag serving (ADR-0009).
 func (h *Handler) requireLicense(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +126,7 @@ func (h *Handler) requireLicense(next http.Handler) http.Handler {
 				fmt.Sprintf("this is a paid feature (%s): install a license that covers it", feature))
 			return
 		case license.ReadOnly:
-			if !h.signInPaths[r.URL.Path] && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if _, pattern := h.mux.Handler(r); !h.ungatedWrites[pattern] && r.Method != http.MethodGet && r.Method != http.MethodHead {
 				WriteProblem(w, http.StatusPaymentRequired,
 					fmt.Sprintf("the license expired on %s: paid features are read-only until a new license is installed",
 						l.ExpiresAt.Format(time.DateOnly)))

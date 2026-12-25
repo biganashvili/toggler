@@ -18,6 +18,6 @@ Accounts are stored with the issuer `saml:<entity ID>`, because a provider can u
 ## Consequences
 
 - The provider's page posts the response to us from another site. Browsers send only `SameSite=None` cookies along, which must be `Secure`, so SAML needs an https `PUBLIC_URL` (or localhost), unlike the rest of the server (ADR-0013). The cookie holds just the request's ID. The response is signed and must name that ID.
-- That post is a write, but logging in must go on while the license is read-only (ADR-0009). Such routes are registered with `api.Host.HandleSignIn`, which exempts them from the gate, and check `Writable` before they link anyone.
+- That post is a write, but logging in must go on while the license is read-only (ADR-0009). Such routes are registered with `api.Host.HandleUngatedWrite`, which exempts them from the gate, and check `Writable` before they link anyone.
 - Each assertion logs in once. Used ones are kept in Postgres until they expire, so every server copy knows them.
 - Requests are not signed and encrypted assertions are refused, so there is no key to keep.
