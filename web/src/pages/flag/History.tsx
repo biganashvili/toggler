@@ -4,6 +4,7 @@ import { showValue } from "../../components/values";
 import { ErrorText, LoadMore, usePaged } from "../../load";
 import { useSession } from "../../session";
 import { envName, useProject } from "../Project";
+import { Badge, CardTitle, card, cx, hint, muted } from "../../ui";
 
 /** The flag's changes from the audit log, newest first. */
 export function History({ flag, changes }: { flag: Flag; changes: number }) {
@@ -15,18 +16,20 @@ export function History({ flag, changes }: { flag: Flag; changes: number }) {
   );
 
   return (
-    <section className="history">
-      <h3>History</h3>
+    <section className={card}>
+      <CardTitle level="h3">History</CardTitle>
       <ErrorText error={list.error} />
-      {list.items && list.items.length === 0 && <p className="muted">No changes recorded yet.</p>}
+      {list.items && list.items.length === 0 && <p className={muted}>No changes recorded yet.</p>}
       {list.items && list.items.length > 0 && (
-        <ol aria-label="History" className="plain">
+        <ol aria-label="History" className="grid divide-y divide-border">
           {list.items.map((e) => (
-            <li key={e.id}>
-              <time dateTime={e.created_at}>{when(e.created_at)}</time>{" "}
+            <li key={e.id} className="py-2.5 first:pt-0 last:pb-0">
+              <time className={cx("block", hint)} dateTime={e.created_at}>
+                {when(e.created_at)}
+              </time>{" "}
               <strong>{e.actor.display}</strong> {describe(e, (key) => (key === null ? "" : envName(project, key)))}
-              {e.target.id !== flag.id && <span className="muted"> (an earlier flag with this key)</span>}
-              {e.emergency && <span className="badge danger">emergency: {e.reason}</span>}
+              {e.target.id !== flag.id && <span className={muted}> (an earlier flag with this key)</span>}
+              {e.emergency && <Badge tone="danger" className="ml-2 whitespace-normal">emergency: {e.reason}</Badge>}
             </li>
           ))}
         </ol>

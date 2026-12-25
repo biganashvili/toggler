@@ -8,6 +8,7 @@ import { ErrorText, useSubmit } from "../../load";
 import { useSession } from "../../session";
 import { useProject } from "../Project";
 import { Pending, RequestNotice } from "./notices";
+import { Button, CardTitle, Input, Label, Textarea, card, muted, row } from "../../ui";
 
 type Notice = { kind: "status" | "alert"; text: string; request?: string } | undefined;
 
@@ -70,29 +71,25 @@ export function ValueCard({ flag, env, onChanged, pending }: { flag: Flag; env: 
     });
 
   return (
-    <section aria-label={env.name} className="card">
-      <h3>{env.name}</h3>
-      {env.protected && (
-        <p className="muted">
-          Protected: changes need {approvals(env.required_approvals)}.
-        </p>
-      )}
-      {!mayEdit && <p className="muted">Your role doesn't let you change this environment.</p>}
+    <section aria-label={env.name} className={card}>
+      <CardTitle level="h3">{env.name}</CardTitle>
+      {env.protected && <p className={muted}>Protected: changes need {approvals(env.required_approvals)}.</p>}
+      {!mayEdit && <p className={muted}>Your role doesn't let you change this environment.</p>}
       <ValueEditor type={flag.type} label="Value" text={draft} onText={setDraft} disabled={locked || busy} />
       {env.protected && (
-        <label>
+        <Label>
           Comment for reviewers
-          <input value={comment} onChange={(e) => setComment(e.target.value)} disabled={locked || busy} />
-        </label>
+          <Input value={comment} onChange={(e) => setComment(e.target.value)} disabled={locked || busy} />
+        </Label>
       )}
-      <div className="row">
-        <button type="button" onClick={() => void save()} disabled={locked || busy || !dirty || !parsed.ok}>
+      <div className={row}>
+        <Button variant="primary" onClick={() => void save()} disabled={locked || busy || !dirty || !parsed.ok}>
           {env.protected ? "Request change" : "Save"}
-        </button>
+        </Button>
         {env.protected && user.role === "admin" && !overriding && (
-          <button type="button" className="danger" onClick={() => setOverriding(true)} disabled={locked || busy || !dirty || !parsed.ok}>
+          <Button variant="danger" onClick={() => setOverriding(true)} disabled={locked || busy || !dirty || !parsed.ok}>
             Emergency override…
-          </button>
+          </Button>
         )}
       </div>
       {overriding && parsed.ok && (
@@ -152,25 +149,29 @@ function EmergencyOverride({
     });
 
   return (
-    <div className="emergency" role="dialog" aria-label={`Emergency override in ${env.name}`}>
+    <div
+      className="grid gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4"
+      role="dialog"
+      aria-label={`Emergency override in ${env.name}`}
+    >
       <p>
         <strong>
           Set {flag.key} to {showValue(flag.type, value)} in {env.name} now, without approval?
         </strong>{" "}
-        Pending requests for this value become out of date. The override is recorded as an emergency in the audit log and sent to the
-        emergency webhook.
+        Pending requests for this value become out of date. The override is recorded as an emergency in the audit log and sent to the emergency
+        webhook.
       </p>
-      <label>
+      <Label>
         Reason (required)
-        <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} required disabled={busy} />
-      </label>
-      <div className="row">
-        <button type="button" className="danger" onClick={() => void apply()} disabled={busy || reason.trim() === ""}>
+        <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} required disabled={busy} />
+      </Label>
+      <div className={row}>
+        <Button variant="danger" onClick={() => void apply()} disabled={busy || reason.trim() === ""}>
           Override now
-        </button>
-        <button type="button" onClick={onCancel} disabled={busy}>
+        </Button>
+        <Button onClick={onCancel} disabled={busy}>
           Cancel
-        </button>
+        </Button>
       </div>
       <ErrorText error={error} />
     </div>

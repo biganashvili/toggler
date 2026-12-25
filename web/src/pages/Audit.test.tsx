@@ -58,10 +58,10 @@ it("marks emergency events, with the reason", async () => {
   });
 
   const [emergency, normal] = await events();
-  expect(emergency!.className).toMatch(/emergency/);
+  expect(emergency!.dataset.emergency).toBe("true");
   expect(within(emergency!).getByText("Emergency")).toBeTruthy();
   expect(emergency!.textContent).toMatch(/Reason: checkout is down/);
-  expect(normal!.className).not.toMatch(/emergency/);
+  expect(normal!.dataset.emergency).toBe("false");
   expect(within(normal!).queryByText("Emergency")).toBeNull();
 });
 

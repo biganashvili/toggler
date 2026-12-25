@@ -1,12 +1,19 @@
 import type { FormEvent, ReactNode } from "react";
 import { problemMessage, type Api, type User } from "./api/client";
+import { Brand } from "./ui/icons";
 import { ErrorText, useLoad, useSubmit } from "./load";
+import { Button, Input, Label, PageTitle, buttonLook, card, cx } from "./ui";
 
 // The screens before the signed-in app: the setup wizard, setting a
 // password from a link, and logging in.
 
 export function Centered({ children }: { children: ReactNode }) {
-  return <main className="centered">{children}</main>;
+  return (
+    <main className="grid min-h-screen place-content-center justify-items-center gap-6 p-4">
+      <Brand />
+      {children}
+    </main>
+  );
 }
 
 /** Logs in and hands over the user, or returns the reason it failed. */
@@ -51,23 +58,23 @@ export function SetupWizard({
 
   return (
     <Centered>
-      <form className="card" onSubmit={onSubmit}>
-        <h1>Set up Toggler</h1>
+      <form className={cx(card, "w-[min(24rem,calc(100vw-2rem))] p-7")} onSubmit={onSubmit}>
+        <PageTitle>Set up Toggler</PageTitle>
         <p>Create the first admin account for this install.</p>
-        <label>
+        <Label>
           Email
-          <input name="email" type="email" autoComplete="username" required />
-        </label>
-        <label>
+          <Input name="email" type="email" autoComplete="username" required />
+        </Label>
+        <Label>
           Password
-          <input name="password" type="password" autoComplete="new-password" required />
-        </label>
-        <label>
+          <Input name="password" type="password" autoComplete="new-password" required />
+        </Label>
+        <Label>
           Confirm password
-          <input name="confirm" type="password" autoComplete="new-password" required />
-        </label>
+          <Input name="confirm" type="password" autoComplete="new-password" required />
+        </Label>
         <ErrorText error={error} />
-        <button type="submit" disabled={busy}>Create admin</button>
+        <Button type="submit" variant="primary" wide disabled={busy}>Create admin</Button>
       </form>
     </Centered>
   );
@@ -93,21 +100,21 @@ export function SetPasswordForm({ api, token, onDone }: { api: Api; token: strin
 
   return (
     <Centered>
-      <form className="card" onSubmit={onSubmit}>
-        <h1>Set your password</h1>
+      <form className={cx(card, "w-[min(24rem,calc(100vw-2rem))] p-7")} onSubmit={onSubmit}>
+        <PageTitle>Set your password</PageTitle>
         {token ? (
           <>
             <p>Choose a password of at least 12 characters. This link works once.</p>
-            <label>
+            <Label>
               New password
-              <input name="password" type="password" autoComplete="new-password" minLength={12} required />
-            </label>
-            <label>
+              <Input name="password" type="password" autoComplete="new-password" minLength={12} required />
+            </Label>
+            <Label>
               Confirm password
-              <input name="confirm" type="password" autoComplete="new-password" minLength={12} required />
-            </label>
+              <Input name="confirm" type="password" autoComplete="new-password" minLength={12} required />
+            </Label>
             <ErrorText error={error} />
-            <button type="submit" disabled={busy}>Set password</button>
+            <Button type="submit" variant="primary" wide disabled={busy}>Set password</Button>
           </>
         ) : (
           <p role="alert">This link is incomplete. Ask an admin for a new one.</p>
@@ -131,22 +138,22 @@ export function LoginForm({ api, notice, onDone }: { api: Api; notice?: string; 
 
   return (
     <Centered>
-      <form className="card" onSubmit={onSubmit}>
-        <h1>Log in</h1>
+      <form className={cx(card, "w-[min(24rem,calc(100vw-2rem))] p-7")} onSubmit={onSubmit}>
+        <PageTitle>Log in</PageTitle>
         {notice && <p>{notice}</p>}
-        <label>
+        <Label>
           Email
-          <input name="email" type="email" autoComplete="username" required />
-        </label>
-        <label>
+          <Input name="email" type="email" autoComplete="username" required />
+        </Label>
+        <Label>
           Password
-          <input name="password" type="password" autoComplete="current-password" required />
-        </label>
+          <Input name="password" type="password" autoComplete="current-password" required />
+        </Label>
         <ErrorText error={error} />
-        <button type="submit" disabled={busy}>Log in</button>
+        <Button type="submit" variant="primary" wide disabled={busy}>Log in</Button>
         {/* A plain link: the server redirects the browser to the provider. */}
-        {sso?.oidc && <a href="/api/v1/sso/oidc/login">Log in with {sso.oidc.name}</a>}
-        {sso?.saml && <a href="/api/v1/sso/saml/login">Log in with {sso.saml.name}</a>}
+        {sso?.oidc && <a className={buttonLook({ wide: true })} href="/api/v1/sso/oidc/login">Log in with {sso.oidc.name}</a>}
+        {sso?.saml && <a className={buttonLook({ wide: true })} href="/api/v1/sso/saml/login">Log in with {sso.saml.name}</a>}
       </form>
     </Centered>
   );

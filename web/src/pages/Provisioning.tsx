@@ -7,14 +7,15 @@ import { CopyButton } from "../components/snippets";
 import { when } from "../components/text";
 import { ErrorText, useLoad, useSubmit } from "../load";
 import { useSession } from "../session";
+import { Button, Input, Label, PageTitle, card, hint, muted, narrowPage, notice, row } from "../ui";
 
 /** Admin only: lets an identity provider manage users through SCIM (a paid feature). */
 export function ProvisioningPage({ license }: { license?: LicenseState }) {
   const { user } = useSession();
   const access = license?.features.find((f) => f.feature === "scim")?.access;
   return (
-    <div className="page">
-      <h1>User provisioning</h1>
+    <div className={narrowPage}>
+      <PageTitle>User provisioning</PageTitle>
       {user.role !== "admin" ? (
         <p>Only admins can set up user provisioning.</p>
       ) : access === "locked" ? (
@@ -56,21 +57,21 @@ function Settings({ readOnly }: { readOnly: boolean }) {
 
   return (
     <>
-      <p className="muted">
+      <p className={muted}>
         Your identity provider creates, updates and disables users here, over SCIM 2.0. New users are members. Users it disables are signed out at
         once.
       </p>
       {readOnly && (
-        <p role="status">The license has expired: your identity provider can still disable and delete users, but not add or change them.</p>
+        <p role="status" className={notice("warning")}>The license has expired: your identity provider can still disable and delete users, but not add or change them.</p>
       )}
       <ErrorText error={settings.error} />
       {s && (
-        <section className="card" aria-label="SCIM connection">
-          <label>
+        <section className={card} aria-label="SCIM connection">
+          <Label>
             SCIM base URL
-            <input readOnly value={s.base_url} onFocus={(e) => e.currentTarget.select()} />
-          </label>
-          <p className="hint muted">Enter this address and the token at your provider. <CopyButton text={s.base_url} label="Copy base URL" /></p>
+            <Input readOnly value={s.base_url} onFocus={(e) => e.currentTarget.select()} />
+          </Label>
+          <p className={hint}>Enter this address and the token at your provider. <CopyButton text={s.base_url} label="Copy base URL" /></p>
           {s.token ? (
             <p>
               Token <code>{s.token.prefix}…</code>, created {when(s.token.created_at)}.{" "}
@@ -80,14 +81,14 @@ function Settings({ readOnly }: { readOnly: boolean }) {
             <p>No token yet, so no provider can connect.</p>
           )}
           {!readOnly && !confirming && (
-            <div className="row">
+            <div className={row}>
               {s.token ? (
                 <>
-                  <button type="button" onClick={() => setConfirming("replace")}>Replace token</button>
-                  <button type="button" className="danger" onClick={() => setConfirming("revoke")}>Revoke token</button>
+                  <Button onClick={() => setConfirming("replace")}>Replace token</Button>
+                  <Button variant="danger" onClick={() => setConfirming("revoke")}>Revoke token</Button>
                 </>
               ) : (
-                <button type="button" onClick={create} disabled={busy}>Create token</button>
+                <Button onClick={create} disabled={busy}>Create token</Button>
               )}
             </div>
           )}

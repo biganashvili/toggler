@@ -28,6 +28,11 @@ that section as the release notes (docs/releasing.md).
   users that single sign-on or provisioning creates. Needs a license that
   covers `roles`; limits stay in force if it lapses.
 
+### Changed
+
+- The admin UI has a new design: a sidebar, clearer tables and forms, and a
+  layout that works on phones. It follows the system's light or dark setting.
+
 ### Fixed
 
 - The server keeps within its container's memory limit. It ignored the limit

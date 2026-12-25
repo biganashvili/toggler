@@ -67,7 +67,7 @@ it("starts from the filters in the address", async () => {
   const s = inbox({ "GET /api/v1/change-requests": () => page([aCR({ status: "stale" })]) }, "/changes?status=stale&project=shop&env=prod");
 
   const row = within(await screen.findByRole("table", { name: "Change requests" })).getAllByRole("row")[1]!;
-  expect(row.className).toBe("stale");
+  expect(row.dataset.status).toBe("stale");
   expect(within(row).getByText("Out of date")).toBeTruthy();
   const q = s.callsTo("GET /api/v1/change-requests")[0]!.query;
   expect([q.get("status"), q.get("project"), q.get("env")]).toEqual(["stale", "shop", "prod"]);
@@ -140,7 +140,7 @@ it("shows an out-of-date request clearly, with no actions", async () => {
 
   expect(await screen.findByText("Out of date")).toBeTruthy();
   const why = screen.getByRole("status");
-  expect(why.className).toMatch(/stale/);
+  expect(why.dataset.status).toBe("stale");
   expect(why.textContent).toMatch(/value changed after this was requested.*can no longer apply/);
   expect(within(screen.getByRole("main")).queryByRole("button")).toBeNull();
 });

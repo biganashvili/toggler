@@ -8,6 +8,7 @@ import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
 import { when } from "../components/text";
 import { ConfirmInline } from "../components/confirm";
+import { Button, CardTitle, Label, Select, Table, card, cx, empty, muted, row } from "../ui";
 
 type SDKKey = components["schemas"]["SDKKey"];
 
@@ -25,11 +26,11 @@ export function SDKKeysPage() {
   const envs = ordered(project);
   return (
     <>
-      <p className="muted">
+      <p className={muted}>
         Providers use an SDK key to read one environment's flags. Keys are read-only. Rotate a key to replace it without downtime: the old
         key keeps working for the changeover you choose. Revoke a leaked key to stop it at once.
       </p>
-      {envs.length === 0 && <p>No environments yet. Create one on the Environments tab first.</p>}
+      {envs.length === 0 && <p className={empty}>No environments yet. Create one on the Environments tab first.</p>}
       {envs.map((e) => (
         <EnvironmentKeys key={e.id} env={e} />
       ))}
@@ -54,27 +55,27 @@ function EnvironmentKeys({ env }: { env: Environment }) {
     });
 
   return (
-    <section className="card keys" aria-label={env.name}>
-      <div className="row">
-        <h2>{env.name}</h2>
-        <code className="muted">{env.key}</code>
-        <span className="spacer" />
-        <button type="button" onClick={() => void create()} disabled={busy}>
+    <section className={card} aria-label={env.name}>
+      <div className={row}>
+        <CardTitle>{env.name}</CardTitle>
+        <code className={muted}>{env.key}</code>
+        <span className="flex-1" />
+        <Button onClick={() => void create()} disabled={busy}>
           Create key
-        </button>
+        </Button>
       </div>
       <ErrorText error={error ?? keys.error} />
       {issued && <IssuedKey value={issued} onDone={() => setIssued(undefined)} />}
-      {keys.data && keys.data.items.length === 0 && <p className="muted">No keys yet.</p>}
+      {keys.data && keys.data.items.length === 0 && <p className={muted}>No keys yet.</p>}
       {keys.data && keys.data.items.length > 0 && (
-        <table aria-label={`${env.name} SDK keys`}>
+        <Table aria-label={`${env.name} SDK keys`}>
           <thead>
             <tr>
               <th>Key</th>
               <th>Created</th>
               <th>State</th>
               <th>
-                <span className="visually-hidden">Actions</span>
+                <span className="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
@@ -83,11 +84,11 @@ function EnvironmentKeys({ env }: { env: Environment }) {
               <KeyRow key={k.id} sdkKey={k} env={env} onIssued={setIssued} onChanged={keys.reload} />
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
       <details>
         <summary>Use a key in code</summary>
-        <p className="muted">
+        <p className={cx("my-3", muted)}>
           Each snippet reads the key from <code>TOGGLER_SDK_KEY</code>, so it stays out of your code.
         </p>
         <Snippets baseUrl={window.location.origin} />
@@ -160,7 +161,7 @@ function KeyRow({ sdkKey: k, env, onIssued, onChanged }: { sdkKey: SDKKey; env: 
     });
 
   return (
-    <tr className={usable ? undefined : "muted"}>
+    <tr className={usable ? undefined : "opacity-60"}>
       <td>
         <code>{k.prefix}…</code>
       </td>
@@ -168,23 +169,23 @@ function KeyRow({ sdkKey: k, env, onIssued, onChanged }: { sdkKey: SDKKey; env: 
       <td>{state(k)}</td>
       <td>
         {usable && !confirming && (
-          <div className="row">
-            <label className="inline">
-              <span className="visually-hidden">Changeover for {k.prefix}</span>
-              <select value={changeover} onChange={(e) => setChangeover(e.target.value)} disabled={busy}>
+          <div className={row}>
+            <Label inline>
+              <span className="sr-only">Changeover for {k.prefix}</span>
+              <Select value={changeover} onChange={(e) => setChangeover(e.target.value)} disabled={busy}>
                 {CHANGEOVERS.map((c) => (
                   <option key={c.seconds} value={c.seconds}>
                     Old key works {c.seconds ? `for ${c.label}` : "no longer"}
                   </option>
                 ))}
-              </select>
-            </label>
-            <button type="button" onClick={() => void rotate()} disabled={busy} aria-label={`Rotate ${k.prefix}`}>
+              </Select>
+            </Label>
+            <Button onClick={() => void rotate()} disabled={busy} aria-label={`Rotate ${k.prefix}`}>
               Rotate
-            </button>
-            <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy} aria-label={`Revoke ${k.prefix}`}>
+            </Button>
+            <Button variant="danger" onClick={() => setConfirming(true)} disabled={busy} aria-label={`Revoke ${k.prefix}`}>
               Revoke
-            </button>
+            </Button>
           </div>
         )}
         {confirming && (

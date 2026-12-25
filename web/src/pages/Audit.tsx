@@ -6,6 +6,7 @@ import { ErrorText, LoadMore, usePaged } from "../load";
 import { useSession } from "../session";
 import { when } from "../components/text";
 import { ProjectOptions, useAllProjects } from "../components/projects";
+import { Badge, Button, Input, Label, PageTitle, Select, card, cx, empty, hint, muted, page, row } from "../ui";
 
 /**
  * The actions the server records, to suggest in the action filter. An
@@ -66,11 +67,11 @@ export function AuditPage({ license }: { license?: LicenseState }) {
   };
 
   return (
-    <div className="page">
-      <h1>Audit log</h1>
-      <p className="muted">Every change, by whom, newest first.</p>
+    <div className={page}>
+      <PageTitle>Audit log</PageTitle>
+      <p className={muted}>Every change, by whom, newest first.</p>
       {user.role === "admin" && (
-        <p className="row">
+        <p className={row}>
           {access && access !== "locked" && (
             <>
               <a href={download("csv")} download>Download CSV</a>
@@ -82,9 +83,9 @@ export function AuditPage({ license }: { license?: LicenseState }) {
       )}
       <AuditFilters key={params.toString()} filters={filters} onApply={(next) => setParams(next)} />
       <ErrorText error={events.error} />
-      {events.items && events.items.length === 0 && <p>{active ? "No events match these filters." : "Nothing has been recorded yet."}</p>}
+      {events.items && events.items.length === 0 && <p className={empty}>{active ? "No events match these filters." : "Nothing has been recorded yet."}</p>}
       {events.items && events.items.length > 0 && (
-        <ol className="plain audit" aria-label="Audit events">
+        <ol className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card shadow-xs" aria-label="Audit events">
           {events.items.map((e) => (
             <EventRow key={e.id} event={e} />
           ))}
@@ -113,49 +114,49 @@ function AuditFilters({ filters, onApply }: { filters: Record<Filter, string>; o
   };
 
   return (
-    <form className="filters" role="search" aria-label="Filter audit events" onSubmit={onSubmit}>
-      <label>
+    <form className={cx(card, "items-end sm:grid-cols-2 lg:grid-cols-4")} role="search" aria-label="Filter audit events" onSubmit={onSubmit}>
+      <Label>
         Project
-        <select name="project" value={project} onChange={(e) => setProject(e.target.value)}>
+        <Select name="project" value={project} onChange={(e) => setProject(e.target.value)}>
           <option value="">Any</option>
           <ProjectOptions projects={projects.data?.items} />
-        </select>
-      </label>
-      <label>
+        </Select>
+      </Label>
+      <Label>
         Environment key
-        <input name="env" defaultValue={filters.env} placeholder="e.g. prod" autoComplete="off" />
-      </label>
-      <label>
+        <Input name="env" defaultValue={filters.env} placeholder="e.g. prod" autoComplete="off" />
+      </Label>
+      <Label>
         Flag key
         {/* Flag keys are per project: the API needs one for this filter. */}
-        <input name="flag" defaultValue={filters.flag} disabled={!project} placeholder={project ? "e.g. new-checkout" : "Choose a project first"} autoComplete="off" />
-      </label>
-      <label>
+        <Input name="flag" defaultValue={filters.flag} disabled={!project} placeholder={project ? "e.g. new-checkout" : "Choose a project first"} autoComplete="off" />
+      </Label>
+      <Label>
         Actor
-        <input name="actor" defaultValue={filters.actor} placeholder="an email" autoComplete="off" />
-      </label>
-      <label>
+        <Input name="actor" defaultValue={filters.actor} placeholder="an email" autoComplete="off" />
+      </Label>
+      <Label>
         Action
-        <input name="action" defaultValue={filters.action} list="audit-actions" placeholder="e.g. flag.value.updated" autoComplete="off" />
+        <Input name="action" defaultValue={filters.action} list="audit-actions" placeholder="e.g. flag.value.updated" autoComplete="off" />
         <datalist id="audit-actions">
           {ACTIONS.map((a) => (
             <option key={a} value={a} />
           ))}
         </datalist>
-      </label>
-      <label>
+      </Label>
+      <Label>
         From
-        <input name="from" type="datetime-local" defaultValue={filters.from && toLocalInput(filters.from)} />
-      </label>
-      <label>
+        <Input name="from" type="datetime-local" defaultValue={filters.from && toLocalInput(filters.from)} />
+      </Label>
+      <Label>
         To
-        <input name="to" type="datetime-local" defaultValue={filters.to && toLocalInput(filters.to)} />
-      </label>
-      <div className="row">
-        <button type="submit">Apply filters</button>
-        <button type="button" onClick={() => onApply(new URLSearchParams())}>
+        <Input name="to" type="datetime-local" defaultValue={filters.to && toLocalInput(filters.to)} />
+      </Label>
+      <div className={row}>
+        <Button type="submit" variant="primary">Apply filters</Button>
+        <Button onClick={() => onApply(new URLSearchParams())}>
           Clear
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -164,10 +165,10 @@ function AuditFilters({ filters, onApply }: { filters: Record<Filter, string>; o
 /** Who acted: a person, a person through an API token, or Toggler itself. */
 function Actor({ actor }: { actor: AuditEvent["actor"] }) {
   return (
-    <span className="actor">
+    <span className="inline-flex items-center gap-1.5">
       <strong>{actor.display}</strong>
-      {actor.type === "api_token" && <span className="badge">API token</span>}
-      {actor.type === "system" && <span className="badge">automatic</span>}
+      {actor.type === "api_token" && <Badge>API token</Badge>}
+      {actor.type === "system" && <Badge>automatic</Badge>}
     </span>
   );
 }
@@ -175,7 +176,7 @@ function Actor({ actor }: { actor: AuditEvent["actor"] }) {
 /** Where an event happened: project, environment, and what it changed. */
 function Where({ e }: { e: AuditEvent }) {
   return (
-    <span className="where muted">
+    <span className={muted}>
       {e.project && <Link to={`/projects/${e.project}`}>{e.project}</Link>}
       {e.environment && <> / {e.environment}</>}
       {e.target.type === "change_request" && (
@@ -191,23 +192,23 @@ function Where({ e }: { e: AuditEvent }) {
 function EventRow({ event: e }: { event: AuditEvent }) {
   const hasDiff = e.before !== null || e.after !== null;
   return (
-    <li className={e.emergency ? "event emergency-event" : "event"}>
-      <div className="row">
-        <time dateTime={e.created_at}>{when(e.created_at)}</time>
+    <li data-emergency={e.emergency} className={cx("grid gap-2 px-5 py-3.5", e.emergency && "bg-destructive/5 shadow-[inset_4px_0_0_var(--destructive)]")}>
+      <div className={row}>
+        <time dateTime={e.created_at} className={hint}>{when(e.created_at)}</time>
         <Actor actor={e.actor} />
         <code>{e.action}</code>
         <Where e={e} />
-        {e.emergency && <span className="badge danger">Emergency</span>}
+        {e.emergency && <Badge tone="danger">Emergency</Badge>}
       </div>
       {e.emergency && (
-        <p className="reason">
+        <p>
           <strong>Reason:</strong> {e.reason}
         </p>
       )}
       {hasDiff && (
         <details>
           <summary>Before and after</summary>
-          <BeforeAfter before={e.before} after={e.after} label={`Before and after ${e.action}`} />
+          <div className="mt-3"><BeforeAfter before={e.before} after={e.after} label={`Before and after ${e.action}`} /></div>
         </details>
       )}
     </li>

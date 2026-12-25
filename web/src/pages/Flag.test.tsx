@@ -182,7 +182,7 @@ it("archives a flag, which then can't be edited until restored", async () => {
 
   await userEvent.click(await screen.findByRole("button", { name: /^archive/i }));
 
-  expect(await screen.findByText(/archived/i, { selector: ".badge" })).toBeTruthy();
+  expect(await screen.findByText("Archived")).toBeTruthy();
   expect((within(await card("Staging")).getByRole("switch") as HTMLInputElement).disabled).toBe(true);
   await userEvent.click(screen.getByRole("button", { name: /^restore/i }));
   await screen.findByRole("button", { name: /^archive/i });
@@ -197,7 +197,7 @@ it("requests archiving when the project has a protected environment", async () =
   await userEvent.click(await screen.findByRole("button", { name: /^archive/i }));
 
   expect((await screen.findByRole("status")).textContent).toMatch(/archive request created/i);
-  expect(screen.queryByText(/archived/i, { selector: ".badge" })).toBeNull();
+  expect(screen.queryByText("Archived")).toBeNull();
 });
 
 it("deletes an archived flag after confirming, and returns to the flag list", async () => {
@@ -208,7 +208,7 @@ it("deletes an archived flag after confirming, and returns to the flag list", as
     "GET /api/v1/projects/:project/flags": () => json(200, "FlagPage", { items: [], next_cursor: null }),
   });
 
-  expect(await screen.findByText(/archived/i, { selector: ".badge" })).toBeTruthy();
+  expect(await screen.findByText("Archived")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: /^delete/i }));
   expect(s.callsTo("DELETE /api/v1/projects/:project/flags/:flag")).toEqual([]);
   await userEvent.click(screen.getByRole("button", { name: /yes, delete/i }));

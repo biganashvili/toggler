@@ -1,13 +1,40 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { problemMessage } from "../api/client";
-import { approvalCount, changeSummary, Diff, STATUS_HELP, StatusBadge, STATUSES, statusLabel, type ChangeRequest, type ChangeRequestStatus } from "../components/changes";
+import {
+  approvalCount,
+  changeSummary,
+  Diff,
+  STATUS_HELP,
+  StatusBadge,
+  STATUSES,
+  statusLabel,
+  type ChangeRequest,
+  type ChangeRequestStatus,
+} from "../components/changes";
 import { can, canSomewhere } from "../access";
 import { ErrorText, LoadMore, useLoad, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
 import { when } from "../components/text";
 import { ProjectOptions, useAllProjects } from "../components/projects";
-
+import {
+  Button,
+  CardTitle,
+  Label,
+  PageTitle,
+  Select,
+  Sub,
+  Table,
+  Textarea,
+  card,
+  empty,
+  hint,
+  muted,
+  narrowPage,
+  notice,
+  page,
+  row,
+} from "../ui";
 
 /** The change requests inbox: pending ones by default, filterable. */
 export function ChangesPage() {
@@ -46,35 +73,35 @@ export function ChangesPage() {
     );
 
   return (
-    <div className="page">
-      <h1>Change requests</h1>
-      <div className="toolbar" role="search" aria-label="Filter change requests">
-        <label>
+    <div className={page}>
+      <PageTitle>Change requests</PageTitle>
+      <div className={row} role="search" aria-label="Filter change requests">
+        <Label>
           Status{" "}
-          <select value={status} onChange={(e) => set("status", e.target.value === "pending" ? "" : e.target.value)}>
+          <Select value={status} onChange={(e) => set("status", e.target.value === "pending" ? "" : e.target.value)}>
             {STATUSES.map((s) => (
               <option key={s} value={s}>
                 {statusLabel(s)}
               </option>
             ))}
             <option value="all">All</option>
-          </select>
-        </label>
-        <label>
+          </Select>
+        </Label>
+        <Label>
           Project{" "}
-          <select value={project} onChange={(e) => set("project", e.target.value)}>
+          <Select value={project} onChange={(e) => set("project", e.target.value)}>
             <option value="">All projects</option>
             <ProjectOptions projects={projects.data?.items} />
-          </select>
-        </label>
+          </Select>
+        </Label>
         {project && <EnvironmentFilter project={project} value={env} onChange={(v) => set("env", v)} />}
       </div>
       <ErrorText error={requests.error ?? projects.error} />
       {requests.items && requests.items.length === 0 && (
-        <p>{status === "pending" ? "Nothing is waiting for review." : "No change requests match."}</p>
+        <p className={empty}>{status === "pending" ? "Nothing is waiting for review." : "No change requests match."}</p>
       )}
       {requests.items && requests.items.length > 0 && (
-        <table aria-label="Change requests" className="changes">
+        <Table aria-label="Change requests">
           <thead>
             <tr>
               <th>Change</th>
@@ -87,19 +114,19 @@ export function ChangesPage() {
           </thead>
           <tbody>
             {requests.items.map((cr) => (
-              <tr key={cr.id} className={cr.status === "stale" ? "stale" : undefined}>
+              <tr key={cr.id} data-status={cr.status} className={cr.status === "stale" ? "bg-warning/5" : undefined}>
                 <td>
                   <Link to={`/changes/${cr.id}`}>{changeSummary(cr)}</Link>
-                  {cr.comment && <span className="muted">{cr.comment}</span>}
+                  {cr.comment && <Sub>{cr.comment}</Sub>}
                 </td>
                 <td>
                   <Link to={`/projects/${cr.project}/flags/${cr.flag}`}>{cr.flag}</Link>
-                  <span className="muted">{cr.project}</span>
+                  <Sub>{cr.project}</Sub>
                 </td>
                 <td>{cr.environment ?? "All"}</td>
                 <td>
                   {cr.requested_by.email}
-                  <span className="muted">{when(cr.created_at)}</span>
+                  <Sub>{when(cr.created_at)}</Sub>
                 </td>
                 <td>{approvalCount(cr)}</td>
                 <td>
@@ -108,7 +135,7 @@ export function ChangesPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
       <LoadMore list={requests} />
     </div>
@@ -121,17 +148,17 @@ function EnvironmentFilter({ project, value, onChange }: { project: string; valu
   const detail = useLoad(() => api.GET("/api/v1/projects/{project}", { params: { path: { project } } }), [api, project]);
   if (!detail.data) return null;
   return (
-    <label>
+    <Label>
       Environment{" "}
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">All environments</option>
         {detail.data.environments.map((e) => (
           <option key={e.id} value={e.key}>
             {e.name}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </Label>
   );
 }
 
@@ -142,7 +169,7 @@ export function ChangePage() {
   const cr = useLoad(() => api.GET("/api/v1/change-requests/{id}", { params: { path: { id } } }), [api, id]);
 
   return (
-    <div className="page change">
+    <div className={narrowPage}>
       <p>
         <Link to="/changes">← Change requests</Link>
       </p>
@@ -158,19 +185,23 @@ function ChangeDetail({ cr, onChanged, onReload }: { cr: ChangeRequest; onChange
   const [conflict, setConflict] = useState<string>();
   return (
     <>
-      <div className="row title">
-        <h1>
+      <div className={row}>
+        <PageTitle>
           {cr.kind === "archive" ? changeSummary(cr) : "Change"} <Link to={`/projects/${cr.project}/flags/${cr.flag}`}>{cr.flag}</Link>
           {cr.environment && <> in {cr.environment}</>}
-        </h1>
+        </PageTitle>
         <StatusBadge status={cr.status} />
       </div>
-      <p role="status" className={cr.status === "stale" ? "notice stale" : "muted"}>
+      <p role="status" data-status={cr.status} className={cr.status === "stale" ? notice("warning") : muted}>
         {STATUS_HELP[cr.status]}
       </p>
       <ErrorText error={conflict} />
       <Diff cr={cr} />
-      <dl className="facts">
+      <dl
+        className={
+          "grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 rounded-2xl border border-border bg-card p-5 shadow-xs [&_dd]:text-title"
+        }
+      >
         <dt>Requested by</dt>
         <dd>
           {cr.requested_by.email}, {when(cr.created_at)}
@@ -199,16 +230,15 @@ function ChangeDetail({ cr, onChanged, onReload }: { cr: ChangeRequest; onChange
           </>
         )}
       </dl>
-      <section aria-label="Reviews">
-        <h2>Reviews</h2>
+      <section aria-label="Reviews" className={card}>
+        <CardTitle>Reviews</CardTitle>
         {cr.reviews.length === 0 ? (
-          <p className="muted">No reviews yet.</p>
+          <p className={muted}>No reviews yet.</p>
         ) : (
-          <ol className="plain reviews">
+          <ol className="grid gap-3">
             {cr.reviews.map((r) => (
               <li key={r.by.id}>
-                <strong>{r.by.email}</strong> {r.decision === "approve" ? "approved" : "rejected"}{" "}
-                <time className="muted">{when(r.created_at)}</time>
+                <strong>{r.by.email}</strong> {r.decision === "approve" ? "approved" : "rejected"} <time className={muted}>{when(r.created_at)}</time>
                 {r.comment && <p>{r.comment}</p>}
               </li>
             ))}
@@ -240,7 +270,15 @@ function useMayReview(cr: ChangeRequest) {
  * Approve or reject (anyone but the requester, once each) or cancel (the
  * requester), while the request is pending.
  */
-function Actions({ cr, onChanged, onConflict }: { cr: ChangeRequest; onChanged: (cr: ChangeRequest) => void; onConflict: (message: string) => Promise<void> }) {
+function Actions({
+  cr,
+  onChanged,
+  onConflict,
+}: {
+  cr: ChangeRequest;
+  onChanged: (cr: ChangeRequest) => void;
+  onConflict: (message: string) => Promise<void>;
+}) {
   const { api, user } = useSession();
   const { error, busy, submit } = useSubmit();
   const mayReview = useMayReview(cr);
@@ -251,7 +289,7 @@ function Actions({ cr, onChanged, onConflict }: { cr: ChangeRequest; onChanged: 
   const expired = new Date(cr.expires_at) <= new Date();
 
   if (cr.status !== "pending") return null;
-  if (expired) return <p className="muted">This request has expired and can no longer be reviewed.</p>;
+  if (expired) return <p className={muted}>This request has expired and can no longer be reviewed.</p>;
 
   const act = (action: "approve" | "reject" | "cancel") =>
     submit(async () => {
@@ -274,34 +312,34 @@ function Actions({ cr, onChanged, onConflict }: { cr: ChangeRequest; onChanged: 
 
   if (mine) {
     return (
-      <section aria-label="Your request" className="actions">
-        <p className="muted">You requested this, so others review it.</p>
-        <button type="button" onClick={() => void act("cancel")} disabled={busy}>
+      <section aria-label="Your request" className={card}>
+        <p className={muted}>You requested this, so others review it.</p>
+        <Button onClick={() => void act("cancel")} disabled={busy}>
           Cancel request
-        </button>
+        </Button>
         <ErrorText error={error} />
       </section>
     );
   }
   if (reviewed) {
-    return <p className="muted">You {reviewed.decision === "approve" ? "approved" : "rejected"} this.</p>;
+    return <p className={muted}>You {reviewed.decision === "approve" ? "approved" : "rejected"} this.</p>;
   }
-  if (!mayReview) return <p className="muted">Your role doesn't let you review this.</p>;
+  if (!mayReview) return <p className={muted}>Your role doesn't let you review this.</p>;
   return (
-    <section aria-label="Review" className="actions">
-      <label>
+    <section aria-label="Review" className={card}>
+      <Label>
         Comment (optional)
-        <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={2} disabled={busy} />
-      </label>
-      <div className="row">
-        <button type="button" onClick={() => void act("approve")} disabled={busy}>
+        <Textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={2} disabled={busy} />
+      </Label>
+      <div className={row}>
+        <Button variant="primary" onClick={() => void act("approve")} disabled={busy}>
           Approve
-        </button>
-        <button type="button" className="danger" onClick={() => void act("reject")} disabled={busy}>
+        </Button>
+        <Button variant="danger" onClick={() => void act("reject")} disabled={busy}>
           Reject
-        </button>
+        </Button>
       </div>
-      <p className="hint muted">One rejection ends the request. The approval that reaches {cr.required_approvals} applies it at once.</p>
+      <p className={hint}>One rejection ends the request. The approval that reaches {cr.required_approvals} applies it at once.</p>
       <ErrorText error={error} />
     </section>
   );

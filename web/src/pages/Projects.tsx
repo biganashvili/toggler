@@ -5,6 +5,7 @@ import { SLUG_PATTERN } from "../components/text";
 import { can } from "../access";
 import { ErrorText, LoadMore, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
+import { Button, CardTitle, Input, Label, PageTitle, card, empty, main, muted, page, withAside } from "../ui";
 
 /** Every project, a page at a time, and a form to create one. */
 export function ProjectsPage() {
@@ -12,24 +13,38 @@ export function ProjectsPage() {
   const list = usePaged((cursor) => api.GET("/api/v1/projects", { params: { query: { cursor } } }), [api]);
 
   return (
-    <section className="page">
-      <h1>Projects</h1>
-      <ErrorText error={list.error} />
-      {!list.items ? (
-        !list.error && <p aria-busy="true">Loading…</p>
-      ) : list.items.length === 0 ? (
-        <p>No projects yet. Create the first one below.</p>
-      ) : (
-        <ul aria-label="Projects" className="plain">
-          {list.items.map((p) => (
-            <li key={p.id}>
-              <Link to={`/projects/${p.key}`}>{p.name}</Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      <LoadMore list={list} />
-      {can(user, "manage") && <CreateProject />}
+    <section className={page}>
+      <PageTitle>Projects</PageTitle>
+      <div className={withAside}>
+        <div className={main}>
+          <ErrorText error={list.error} />
+          {!list.items ? (
+            !list.error && <p aria-busy="true">Loading…</p>
+          ) : list.items.length === 0 ? (
+            <p className={empty}>No projects yet. Create the first one below.</p>
+          ) : (
+            <ul aria-label="Projects" className="grid gap-4 sm:grid-cols-2">
+              {list.items.map((p) => (
+                <li
+                  key={p.id}
+                  className="relative grid gap-1 rounded-2xl border border-border bg-card p-5 shadow-xs transition-colors hover:border-primary/50"
+                >
+                  {/* The link covers the whole card. */}
+                  <Link
+                    to={`/projects/${p.key}`}
+                    className="w-fit rounded text-base font-semibold text-title after:absolute after:inset-0 after:rounded-2xl"
+                  >
+                    {p.name}
+                  </Link>
+                  <code className={muted}>{p.key}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+          <LoadMore list={list} />
+        </div>
+        {can(user, "manage") && <CreateProject />}
+      </div>
     </section>
   );
 }
@@ -52,18 +67,20 @@ function CreateProject() {
   };
 
   return (
-    <form className="card" onSubmit={onSubmit}>
-      <h2>New project</h2>
-      <label>
+    <form className={card} onSubmit={onSubmit}>
+      <CardTitle>New project</CardTitle>
+      <Label>
         Key
-        <input name="key" required pattern={SLUG_PATTERN} title="Lowercase letters, digits and dashes" />
-      </label>
-      <label>
+        <Input name="key" required pattern={SLUG_PATTERN} title="Lowercase letters, digits and dashes" />
+      </Label>
+      <Label>
         Name
-        <input name="name" />
-      </label>
+        <Input name="name" />
+      </Label>
       <ErrorText error={error} />
-      <button type="submit" disabled={busy}>Create project</button>
+      <Button type="submit" variant="primary" disabled={busy}>
+        Create project
+      </Button>
     </form>
   );
 }
