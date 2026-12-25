@@ -164,6 +164,31 @@ func (s *Service) SetCustomRole(ctx context.Context, by audit.Actor, id, roleID 
 	return u, apperr.Wrap("setting a user's role", err)
 }
 
+// defaultRole is the custom role for users nobody added by hand, who come
+// through single sign-on or provisioning; nil for none. Like every limit, it
+// holds whatever the license.
+func (s *Service) defaultRole(ctx context.Context, tx pgx.Tx) (*access.Role, error) {
+	var role access.Role
+	err := tx.QueryRow(ctx, `SELECT id, name, grants FROM custom_roles WHERE tenant_id = $1 AND is_default FOR SHARE`,
+		s.tenant.ID).Scan(&role.ID, &role.Name, &role.Grants)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &role, nil
+}
+
+// createdAs is user.created's record of a member with role, if any.
+func createdAs(email string, role *access.Role) map[string]any {
+	after := map[string]any{"email": email, "role": RoleMember}
+	if role != nil {
+		after["custom_role"] = role.Name
+	}
+	return after
+}
+
 // changeUsers runs f in a transaction that takes turns with every other
 // change to users.
 func (s *Service) changeUsers(ctx context.Context, f func(pgx.Tx) error) error {

@@ -24,7 +24,8 @@ that section as the release notes (docs/releasing.md).
   `audit_export`. Without a retention policy, events are still kept with no
   time limit.
 - **Custom roles (paid):** limit what a member can change, by project and
-  environment: for example, everything but production. Needs a license that
+  environment: for example, everything but production. A default role limits
+  users that single sign-on or provisioning creates. Needs a license that
   covers `roles`; limits stay in force if it lapses.
 
 ## [0.1.1] - 2026-12-24

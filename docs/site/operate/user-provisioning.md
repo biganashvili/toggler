@@ -17,7 +17,7 @@ Your Toggler server must be reachable from the provider.
 
 | At the provider | In Toggler |
 |---|---|
-| Assign someone new | A new user is created as a **member** |
+| Assign someone new | A new user is created as a **member**, with the [default role](/operate/custom-roles#new-users) if you set one |
 | Assign someone whose email already has a user | The provider finds that user and manages it. The role stays |
 | Change the user name or email | The email changes |
 | Deactivate someone | The user is disabled, and their sessions end at once |
@@ -26,7 +26,7 @@ Your Toggler server must be reachable from the provider.
 
 The provider can't make anyone an admin. It also can't disable the last enabled admin: that answers `409`. Keep one admin with a password who isn't assigned at the provider, so you can still get in if it fails.
 
-Deleted users stay in Toggler's user list, disabled, because the audit log refers to them. If the provider creates the same email again, that user comes back as a member.
+Deleted users stay in Toggler's user list, disabled, because the audit log refers to them. If the provider creates the same email again, that user comes back as a member. They keep their custom role, or get the default one if they had none.
 
 Names, groups and other attributes are accepted and ignored.
 

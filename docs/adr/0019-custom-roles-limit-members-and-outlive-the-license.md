@@ -15,5 +15,5 @@ Licensed customers can limit what a user changes, by project and environment (#3
 - Someone with `manage` but no access to production can still create a flag that serves a value there. If code that already runs in production asks for that key, it gets the value.
 - A role in use can't be deleted, since that would lift its users' limits.
 - Deleting a user through SCIM keeps their custom role, so removing and adding someone at the provider doesn't lift it.
-- Users that single sign-on or SCIM creates are full members until an admin gives them a role.
+- Users that single sign-on or SCIM creates get the default role, if an admin has set one, and are full members otherwise. The default can't be deleted, and like other limits it outlives the license. A user SCIM deleted and creates again keeps their role, or gets the default if they had none. An admin who adds a user chooses for themselves, so the default doesn't apply.
 - A test goes through every write in the API spec with a role that grants nothing and expects 403. A new write without a check fails it.

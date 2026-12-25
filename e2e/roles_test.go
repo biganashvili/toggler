@@ -71,7 +71,7 @@ func TestARoleKeepsAUserFromChangingProd(t *testing.T) {
 	srv, admin := withRoles(t)
 	role := makeRole(t, srv, admin, "Shop developer", allowing("shop", "", "manage"), allowing("shop", "dev", "edit"))
 	id, dana := newUser(t, srv, admin, "dana@example.com", "member")
-	token := apiTokenOf(t, srv, dana)
+	token := createToken(t, srv, dana, map[string]any{"name": "ci"}).Body["token"].(string)
 
 	// Until they have the role, a member changes everything.
 	wantStatus(t, putValue(t, srv, dana, "shop", "prod", "one", 1), http.StatusOK)
@@ -110,19 +110,6 @@ func TestARoleKeepsAUserFromChangingProd(t *testing.T) {
 	wantStatus(t, putValue(t, srv, dana, "shop", "prod", "two", 2), http.StatusOK)
 	wantStatus(t, flagAction(t, srv, dana, "banner", "archive"), http.StatusOK)
 	wantStatus(t, flagAction(t, srv, dana, "banner", "restore"), http.StatusOK)
-}
-
-// apiTokenOf makes an API token for the user of session c.
-func apiTokenOf(t *testing.T, srv *servertest.Server, c *http.Cookie) string {
-	t.Helper()
-	r := mustCreate(t, srv, c, "/api/v1/tokens", map[string]any{"name": "ci"})
-	for _, v := range r.Body {
-		if s, ok := v.(string); ok && strings.HasPrefix(s, "fft_") && len(s) > 20 {
-			return s
-		}
-	}
-	t.Fatalf("no plain token in %s", r.Raw)
-	return ""
 }
 
 func TestRolesDecideWhoMayReview(t *testing.T) {
@@ -296,4 +283,96 @@ func TestALapsedLicenseNeverLiftsLimitsButAdminsCan(t *testing.T) {
 		t.Errorf("user = %s, want no custom role", r.Raw)
 	}
 	wantStatus(t, putValue(t, srv, dana, "shop", "prod", "x", 1), http.StatusOK)
+}
+
+func setDefaultRole(t *testing.T, srv *servertest.Server, admin *http.Cookie, role any) response {
+	t.Helper()
+	return call(t, srv.URL, "PUT", rolesPath+"/default", map[string]any{"role_id": role}, admin)
+}
+
+func TestTheDefaultRoleLimitsUsersWhoArriveByThemselves(t *testing.T) {
+	srv, admin, scim := withSCIM(t)
+	all := aLicense(time.Now().Add(365*day), license.Features...)
+	mustInstall(t, srv, admin, all)
+	p := newIdentityProvider(t)
+	wantStatus(t, putOIDC(t, srv, admin, oidcEdit(p)), http.StatusOK)
+	shopProdSDKKey(t, srv, admin)
+	createFlag(t, srv, admin, "banner", "hi")
+	roleOf := func(id string) any {
+		t.Helper()
+		role, _ := adminView(t, srv, admin, id)["custom_role"].(map[string]any)
+		return role["name"]
+	}
+
+	before := scim.create(t, map[string]any{"userName": "before@example.com"})
+	viewer, developer := makeRole(t, srv, admin, "Viewer"), makeRole(t, srv, admin, "Developer")
+	r := setDefaultRole(t, srv, admin, developer)
+	wantStatus(t, r, http.StatusOK)
+	wantStatus(t, setDefaultRole(t, srv, admin, viewer), http.StatusOK)
+	if r = setDefaultRole(t, srv, admin, viewer); r.Body["default_role_id"] != viewer { // again: nothing to do
+		t.Errorf("roles = %s, want Viewer as the default", r.Raw)
+	}
+
+	first := ssoLogin(t, srv, p, verified("sub-1", "sso@example.com"))
+	if me := wantIn(t, srv, first); roleOf(me.Body["id"].(string)) != "Viewer" {
+		t.Errorf("signed on as %s, want a Viewer", me.Raw)
+	}
+	wantProblem(t, setValue(t, srv, first.cookie("toggler_session"), "banner", "prod", "x", 1), http.StatusForbidden)
+	provisioned := scim.create(t, map[string]any{"userName": "scim@example.com"})
+	if got := roleOf(provisioned); got != "Viewer" {
+		t.Errorf("provisioned role = %v, want Viewer", got)
+	}
+	items, _ := auditPage(t, srv, admin, "?action=user.created")
+	if after, _ := items[0]["after"].(map[string]any); after["custom_role"] != "Viewer" {
+		t.Errorf("user.created after = %v, want the role", after)
+	}
+
+	// Not those already here, nor those an admin adds.
+	added, _ := newUser(t, srv, admin, "added@example.com", "member")
+	if roleOf(before) != nil || roleOf(added) != nil {
+		t.Errorf("roles = %v, %v, want none", roleOf(before), roleOf(added))
+	}
+
+	// Deleting at the provider and adding again never lifts a limit, and
+	// someone without one comes back as new.
+	wantStatus(t, giveRole(t, srv, admin, developer, provisioned), http.StatusOK)
+	for _, id := range []string{provisioned, before} {
+		wantStatus(t, scim.do(t, "DELETE", scimUsers+"/"+id, nil), http.StatusNoContent)
+	}
+	scim.create(t, map[string]any{"userName": "scim@example.com"})
+	scim.create(t, map[string]any{"userName": "before@example.com"})
+	if roleOf(provisioned) != "Developer" || roleOf(before) != "Viewer" {
+		t.Errorf("came back as %v, %v, want Developer, Viewer", roleOf(provisioned), roleOf(before))
+	}
+
+	// It outlives a license for roles.
+	mustInstall(t, srv, admin, aLicense(time.Now().Add(365*day), license.SCIM))
+	wantProblem(t, setDefaultRole(t, srv, admin, nil), http.StatusPaymentRequired)
+	if got := roleOf(scim.create(t, map[string]any{"userName": "later@example.com"})); got != "Viewer" {
+		t.Errorf("without a license, provisioned role = %v, want Viewer", got)
+	}
+
+	mustInstall(t, srv, admin, all)
+	if r := setDefaultRole(t, srv, admin, nil); r.Status != http.StatusOK || r.Body["default_role_id"] != nil {
+		t.Errorf("clearing the default = %d %s", r.Status, r.Raw)
+	}
+	if got := roleOf(scim.create(t, map[string]any{"userName": "last@example.com"})); got != nil {
+		t.Errorf("without a default, role = %v, want none", got)
+	}
+	if items, _ := auditPage(t, srv, admin, "?action=role.default_changed"); len(items) != 3 {
+		t.Errorf("%d role.default_changed events, want 3", len(items))
+	}
+}
+
+func TestTheDefaultRoleCantBeDeleted(t *testing.T) {
+	srv, admin := withRoles(t)
+	id := makeRole(t, srv, admin, "Viewer")
+	wantStatus(t, setDefaultRole(t, srv, admin, id), http.StatusOK)
+	wantProblem(t, call(t, srv.URL, "DELETE", rolesPath+"/"+id, nil, admin), http.StatusConflict)
+	wantProblem(t, setDefaultRole(t, srv, admin, "00000000-0000-0000-0000-000000000000"), http.StatusNotFound)
+	if r := call(t, srv.URL, "GET", rolesPath, nil, admin); r.Body["default_role_id"] != id {
+		t.Errorf("a failed change moved the default: %s", r.Raw)
+	}
+	wantStatus(t, setDefaultRole(t, srv, admin, nil), http.StatusOK)
+	wantStatus(t, call(t, srv.URL, "DELETE", rolesPath+"/"+id, nil, admin), http.StatusNoContent)
 }

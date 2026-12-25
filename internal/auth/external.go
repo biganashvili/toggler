@@ -32,7 +32,7 @@ var (
 // An identity seen before signs in as the user it is linked to. A new one is
 // linked by email, and only if the provider verified it: otherwise anyone
 // able to type an address in there could take over its user here. With no
-// such user, one is created, always as a member. mayLink false refuses new
+// such user, one is created, always as a member with the default role. mayLink false refuses new
 // identities.
 func (s *Service) ExternalLogin(ctx context.Context, id ExternalIdentity, mayLink bool) (User, Session, error) {
 	var (
@@ -95,17 +95,21 @@ func (s *Service) link(ctx context.Context, tx pgx.Tx, id ExternalIdentity, mayL
 		return u, err
 	}
 
+	role, err := s.defaultRole(ctx, tx)
+	if err != nil {
+		return User{}, err
+	}
 	newID := uuid.Must(uuid.NewV7())
 	created, err := tx.Exec(ctx,
-		`INSERT INTO users (id, tenant_id, email, role) VALUES ($1, $2, $3, $4)
-		 ON CONFLICT (tenant_id, email) DO NOTHING`, newID, s.tenant.ID, email, RoleMember)
+		`INSERT INTO users (id, tenant_id, email, role, custom_role_id) VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (tenant_id, email) DO NOTHING`, newID, s.tenant.ID, email, RoleMember, roleID(role))
 	if err != nil {
 		return User{}, err
 	}
 	if created.RowsAffected() == 1 {
 		if err := audit.Record(ctx, tx, s.tenant.ID, audit.Actor{Type: audit.ActorSystem, Display: "single sign-on"}, audit.Event{
 			Action: "user.created", TargetType: "user", TargetID: newID,
-			After: map[string]any{"email": email, "role": RoleMember},
+			After: createdAs(email, role),
 		}); err != nil {
 			return User{}, err
 		}

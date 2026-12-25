@@ -36,6 +36,7 @@ func Extension(d app.Deps, host *api.Host) {
 	host.HandleAdmin("GET "+path, h.list)
 	host.HandleAdmin("POST "+path, h.create)
 	host.HandleAdmin("PUT "+path+"/{id}", h.replace)
+	host.HandleAdmin("PUT "+path+"/default", h.setDefault)
 	host.HandleAdmin("DELETE "+path+"/{id}", h.remove)
 	host.HandleAdmin("PUT "+path+"/{id}/users/{user}", h.assign)
 }
@@ -58,9 +59,29 @@ type listed struct {
 	Users int `json:"users"`
 }
 
+// roleList is every role, and which one new users get.
+type roleList struct {
+	Items         []listed   `json:"items"`
+	DefaultRoleID *uuid.UUID `json:"default_role_id"`
+}
+
 func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 	roles, err := h.store.list(r.Context())
-	h.host.Respond(w, r, http.StatusOK, map[string]any{"items": roles}, err)
+	h.host.Respond(w, r, http.StatusOK, roles, err)
+}
+
+func (h *handler) setDefault(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RoleID *uuid.UUID `json:"role_id"`
+	}
+	if !h.host.Decode(w, r, &in) {
+		return
+	}
+	if err := h.store.setDefault(r.Context(), h.host.Actor(r), in.RoleID); err != nil {
+		h.host.Respond(w, r, 0, nil, err)
+		return
+	}
+	h.list(w, r)
 }
 
 func (h *handler) create(w http.ResponseWriter, r *http.Request) {
@@ -125,19 +146,79 @@ type store struct {
 	tenant tenants.Tenant
 }
 
-func (s *store) list(ctx context.Context) ([]listed, error) {
+func (s *store) list(ctx context.Context) (roleList, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT r.id, r.name, r.grants, (SELECT count(*) FROM users u WHERE u.custom_role_id = r.id)
+		SELECT r.id, r.name, r.grants, (SELECT count(*) FROM users u WHERE u.custom_role_id = r.id), r.is_default
 		FROM custom_roles r WHERE r.tenant_id = $1 ORDER BY lower(r.name)`, s.tenant.ID)
 	if err != nil {
-		return nil, apperr.Wrap("listing roles", err)
+		return roleList{}, apperr.Wrap("listing roles", err)
 	}
-	roles, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (listed, error) {
+	var out roleList
+	out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (listed, error) {
 		var l listed
-		err := row.Scan(&l.ID, &l.Name, &l.Grants, &l.Users)
+		var isDefault bool
+		err := row.Scan(&l.ID, &l.Name, &l.Grants, &l.Users, &isDefault)
+		if isDefault {
+			out.DefaultRoleID = &l.ID
+		}
 		return l, err
 	})
-	return roles, apperr.Wrap("listing roles", err)
+	return out, apperr.Wrap("listing roles", err)
+}
+
+// setDefault sets the role that users created by single sign-on or
+// provisioning get from now on; nil for none.
+func (s *store) setDefault(ctx context.Context, by audit.Actor, id *uuid.UUID) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Locked in one order, so two admins at once take turns.
+		rows, err := tx.Query(ctx, `SELECT id, name, is_default FROM custom_roles
+			WHERE tenant_id = $1 AND (is_default OR id = $2) ORDER BY id FOR UPDATE`, s.tenant.ID, id)
+		if err != nil {
+			return err
+		}
+		type role struct {
+			ID        uuid.UUID
+			Name      string
+			IsDefault bool
+		}
+		found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[role])
+		if err != nil {
+			return err
+		}
+		var was, is *role
+		for i := range found {
+			if found[i].IsDefault {
+				was = &found[i]
+			}
+			if id != nil && found[i].ID == *id {
+				is = &found[i]
+			}
+		}
+		if id != nil && is == nil {
+			return apperr.NotFound("role")
+		}
+		if was == is {
+			return nil
+		}
+		ev := audit.Event{Action: "role.default_changed", TargetType: "role"}
+		if was != nil {
+			ev.TargetID, ev.Before = was.ID, map[string]any{"name": was.Name}
+			if _, err := tx.Exec(ctx, `UPDATE custom_roles SET is_default = false WHERE id = $1`, was.ID); err != nil {
+				return err
+			}
+		}
+		if is != nil {
+			ev.TargetID, ev.After = is.ID, map[string]any{"name": is.Name}
+			if _, err := tx.Exec(ctx, `UPDATE custom_roles SET is_default = true WHERE id = $1`, is.ID); err != nil {
+				return err
+			}
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, ev)
+	})
+	if pgerr.IsUniqueViolation(err) {
+		return apperr.Conflict("somebody else just changed the default role; try again")
+	}
+	return apperr.Wrap("setting the default role", err)
 }
 
 func (s *store) create(ctx context.Context, by audit.Actor, in edit) (listed, error) {
@@ -189,9 +270,9 @@ func (s *store) replace(ctx context.Context, by audit.Actor, id uuid.UUID, in ed
 func (s *store) remove(ctx context.Context, by audit.Actor, id uuid.UUID) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var before edit
-		var used bool
-		err := tx.QueryRow(ctx, `SELECT name, grants, EXISTS (SELECT 1 FROM users u WHERE u.custom_role_id = r.id)
-			FROM custom_roles r WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, s.tenant.ID, id).Scan(&before.Name, &before.Grants, &used)
+		var used, isDefault bool
+		err := tx.QueryRow(ctx, `SELECT name, grants, EXISTS (SELECT 1 FROM users u WHERE u.custom_role_id = r.id), is_default
+			FROM custom_roles r WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, s.tenant.ID, id).Scan(&before.Name, &before.Grants, &used, &isDefault)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperr.NotFound("role")
 		}
@@ -200,6 +281,9 @@ func (s *store) remove(ctx context.Context, by audit.Actor, id uuid.UUID) error 
 		}
 		if used {
 			return errInUse
+		}
+		if isDefault {
+			return apperr.Conflict("this is the default role for new users; choose another default first")
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM custom_roles WHERE id = $1`, id); err != nil {
 			return err

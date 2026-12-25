@@ -1824,6 +1824,55 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/roles/default:
+    put:
+      tags: [roles]
+      operationId: setDefaultRole
+      summary: Set the custom role for users nobody added by hand. Admin only.
+      description: >
+        Users that single sign-on or provisioning creates from now on get it.
+        Existing users, and those an admin adds, don't. Null means they are
+        full members. It stays in force if the license lapses. Audited as
+        `role.default_changed`.
+      security:
+        - session: []
+        - apiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role_id]
+              properties:
+                role_id:
+                  type: [string, "null"]
+                  format: uuid
+      responses:
+        "200":
+          description: Every role, with the new default.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomRoleList"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "415":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/roles/{id}:
     parameters:
       - name: id
@@ -1877,7 +1926,8 @@ paths:
       operationId: deleteRole
       summary: Delete a custom role nobody has. Admin only.
       description: >
-        409 while users have it, as they would lose their limits. Audited as
+        409 while users have it, as they would lose their limits, or while it is
+        the default for new users. Audited as
         `role.deleted`.
       security:
         - session: []
@@ -3329,12 +3379,16 @@ components:
     CustomRoleList:
       type: object
       additionalProperties: false
-      required: [items]
+      required: [items, default_role_id]
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/CustomRoleDetail"
+        default_role_id:
+          type: [string, "null"]
+          format: uuid
+          description: The role that users created by single sign-on or provisioning get; null for full members.
 
     CustomRoleEdit:
       type: object

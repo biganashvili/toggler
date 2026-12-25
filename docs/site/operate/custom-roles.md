@@ -33,8 +33,10 @@ A role that allows nothing can only read.
 
 ## New users
 
-People who arrive through [single sign-on](/operate/single-sign-on) or [provisioning](/operate/user-provisioning) start as full members. Give them a role under **Users** or through the [API](/api/roles).
+People who arrive through [single sign-on](/operate/single-sign-on) or [provisioning](/operate/user-provisioning) start as full members, who can change production. To limit them from the start, choose a **Role for new users** on the **Roles** page.
+
+It applies to people who arrive from then on. Those already in Toggler keep their role, so check them under **Users**. When you add someone yourself, they are what you choose, and the default doesn't apply.
 
 ## When the license expires
 
-Limits stay in force, whatever happens to the license. 30 days after it expires, you can no longer change roles or give them to anyone. You can still make a user a full member or an admin.
+Limits stay in force, whatever happens to the license, and new users still get the default role. 30 days after it expires, you can no longer change roles or give them to anyone. You can still make a user a full member or an admin.
