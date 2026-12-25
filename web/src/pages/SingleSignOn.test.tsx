@@ -1,4 +1,4 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { json, member, noContent, noLicense, problem, renderApp, scripted, signedIn, type LicenseState } from "../test/scripted";
@@ -8,6 +8,12 @@ afterEach(cleanup);
 const REDIRECT = "https://toggler.example.com/api/v1/sso/oidc/callback";
 const provider = { name: "Okta", issuer: "https://acme.okta.com", client_id: "abc", updated_at: "2026-12-25T10:00:00Z" };
 
+const samlUnset = { provider: null, acs_url: "https://toggler.example.com/api/v1/sso/saml/acs", sp_entity_id: "https://toggler.example.com/api/v1/sso/saml" };
+const samlProvider = {
+  name: "Entra", entity_id: "https://sts.example.com/1", sso_url: "https://login.example.com/1/saml2", certificate_valid_until: "2029-01-01T00:00:00Z",
+  subject_attribute: "", trust_emails: true, updated_at: "2026-12-25T10:00:00Z",
+};
+
 const withAccess = (access: "available" | "read_only"): LicenseState => ({
   ...noLicense(),
   features: noLicense().features.map((f) => (f.feature === "sso" ? { ...f, access } : f)),
@@ -15,12 +21,14 @@ const withAccess = (access: "available" | "read_only"): LicenseState => ({
 const licensed = (access: "available" | "read_only" = "available") => ({
   ...signedIn(),
   "GET /api/v1/license": () => json(200, "LicenseState", withAccess(access)),
+  "GET /api/v1/sso/oidc": () => json(200, "OIDCSettings", { provider: null, redirect_url: REDIRECT }),
+  "GET /api/v1/sso/saml": () => json(200, "SAMLSettings", samlUnset),
 });
 
-const signedOut = (oidc: { name: string } | null) => ({
+const signedOut = (oidc: { name: string } | null, saml: { name: string } | null = null) => ({
   "GET /api/v1/me": () => problem(401, "not logged in"),
   "GET /api/v1/setup": () => json(200, "SetupStatus", { needed: false }),
-  "GET /api/v1/sso": () => json(200, "SSOOptions", { oidc }),
+  "GET /api/v1/sso": () => json(200, "SSOOptions", { oidc, saml }),
 });
 
 it("offers the provider on the login page", async () => {
@@ -32,8 +40,14 @@ it("offers the provider on the login page", async () => {
   expect(screen.getByLabelText("Password")).toBeTruthy();
 });
 
+it("offers both providers if both are set", async () => {
+  renderApp(scripted(signedOut({ name: "Okta" }, { name: "Entra" })).api);
+  expect((await screen.findByRole("link", { name: "Log in with Entra" })).getAttribute("href")).toBe("/api/v1/sso/saml/login");
+  expect(screen.getByRole("link", { name: "Log in with Okta" })).toBeTruthy();
+});
+
 it("offers only the password without a license or a provider", async () => {
-  for (const sso of [() => problem(402, "this is a paid feature"), () => json(200, "SSOOptions", { oidc: null })]) {
+  for (const sso of [() => problem(402, "this is a paid feature"), () => json(200, "SSOOptions", { oidc: null, saml: null })]) {
     const s = scripted({ ...signedOut(null), "GET /api/v1/sso": sso });
     renderApp(s.api);
     await screen.findByRole("heading", { name: "Log in" });
@@ -65,13 +79,13 @@ it("lets an admin set the provider, with the redirect URL to register", async ()
   renderApp(s.api, "/sso");
 
   expect(((await screen.findByLabelText("Redirect URL")) as HTMLInputElement).value).toBe(REDIRECT);
-  await userEvent.type(screen.getByLabelText("Name"), "Okta");
+  await userEvent.type(within(screen.getByRole("form", { name: "OpenID Connect provider" })).getByLabelText("Name"), "Okta");
   await userEvent.type(screen.getByLabelText("Issuer URL"), provider.issuer);
   await userEvent.type(screen.getByLabelText("Client ID"), "abc");
   await userEvent.type(screen.getByLabelText("Client secret"), "s3cret");
-  await userEvent.click(screen.getByRole("button", { name: "Turn on single sign-on" }));
+  await userEvent.click(screen.getByRole("button", { name: "Turn on OpenID Connect" }));
   expect((await screen.findByRole("alert")).textContent).toBe("issuer could not be used");
-  await userEvent.click(screen.getByRole("button", { name: "Turn on single sign-on" }));
+  await userEvent.click(screen.getByRole("button", { name: "Turn on OpenID Connect" }));
 
   expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
   expect(s.callsTo("PUT /api/v1/sso/oidc")[1]!.body).toEqual({ name: "Okta", issuer: provider.issuer, client_id: "abc", client_secret: "s3cret" });
@@ -92,7 +106,7 @@ it("keeps the secret unless the issuer changes, and turns off after asking", asy
   renderApp(s.api, "/sso");
 
   const secret = () => screen.getByLabelText("Client secret") as HTMLInputElement;
-  const name = await screen.findByLabelText("Name");
+  const name = within(await screen.findByRole("form", { name: "OpenID Connect provider" })).getByLabelText("Name");
   expect(secret().required).toBe(false);
   await userEvent.type(screen.getByLabelText("Issuer URL"), "x");
   expect(secret().required).toBe(true);
@@ -103,10 +117,54 @@ it("keeps the secret unless the issuer changes, and turns off after asking", asy
   await screen.findByDisplayValue("Acme");
   expect(s.callsTo("PUT /api/v1/sso/oidc")[0]!.body).toEqual({ name: "Acme", issuer: provider.issuer, client_id: "abc" });
 
-  await userEvent.click(screen.getByRole("button", { name: "Turn off single sign-on" }));
+  await userEvent.click(screen.getByRole("button", { name: "Turn off OpenID Connect" }));
   expect(s.callsTo("DELETE /api/v1/sso/oidc")).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "Yes, turn off" }));
-  expect(await screen.findByRole("button", { name: "Turn on single sign-on" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Turn on OpenID Connect" })).toBeTruthy();
+});
+
+it("sets a SAML provider, keeps its metadata, and turns it off after asking", async () => {
+  const set = { ...samlUnset, provider: samlProvider };
+  const s = scripted({
+    ...licensed(),
+    "GET /api/v1/sso/saml": [
+      () => json(200, "SAMLSettings", samlUnset),
+      () => json(200, "SAMLSettings", set),
+      () => json(200, "SAMLSettings", { ...set, provider: { ...samlProvider, subject_attribute: "oid", updated_at: "2026-12-25T11:00:00Z" } }),
+      () => json(200, "SAMLSettings", samlUnset),
+    ],
+    "PUT /api/v1/sso/saml": [() => problem(422, "metadata has no signing certificate"), () => json(200, "SAMLSettings", set)],
+    "DELETE /api/v1/sso/saml": () => noContent(),
+  });
+  renderApp(s.api, "/sso");
+  const form = async () => within(await screen.findByRole("form", { name: "SAML provider" }));
+
+  let f = await form();
+  expect((f.getByLabelText("ACS URL") as HTMLInputElement).value).toBe(samlUnset.acs_url);
+  expect((f.getByLabelText("Entity ID") as HTMLInputElement).value).toBe(samlUnset.sp_entity_id);
+  const trust = f.getByLabelText(/only sends email addresses it has verified/) as HTMLInputElement;
+  expect(trust.checked).toBe(false);
+  await userEvent.type(f.getByLabelText("Name"), "Entra");
+  await userEvent.type(f.getByLabelText("Provider metadata (XML)"), "<xml/>");
+  await userEvent.click(trust);
+  await userEvent.click(f.getByRole("button", { name: "Turn on SAML" }));
+  expect((await f.findByRole("alert")).textContent).toBe("metadata has no signing certificate");
+  await userEvent.click(f.getByRole("button", { name: "Turn on SAML" }));
+  await screen.findByText(/sts\.example\.com/);
+  expect(s.callsTo("PUT /api/v1/sso/saml")[1]!.body).toEqual({ name: "Entra", metadata: "<xml/>", subject_attribute: "", trust_emails: true });
+
+  f = await form();
+  expect((f.getByLabelText("Provider metadata (XML)") as HTMLTextAreaElement).required).toBe(false);
+  await userEvent.type(f.getByLabelText("Account ID attribute (optional)"), "oid");
+  await userEvent.click(f.getByRole("button", { name: "Save" }));
+  await screen.findByDisplayValue("oid");
+  expect(s.callsTo("PUT /api/v1/sso/saml")[2]!.body).toEqual({ name: "Entra", subject_attribute: "oid", trust_emails: true });
+
+  await userEvent.click(screen.getByRole("button", { name: "Turn off SAML" }));
+  expect(s.callsTo("DELETE /api/v1/sso/saml")).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: "Yes, turn off" }));
+  expect(await screen.findByRole("button", { name: "Turn on SAML" })).toBeTruthy();
+  expect(s.unexpected).toEqual([]);
 });
 
 it("points to the license while locked, and changes nothing while read-only", async () => {

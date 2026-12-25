@@ -45,6 +45,10 @@ user_identities(id, tenant_id, user_id, issuer, subject, created_at,   -- an ide
 oidc_providers(id, tenant_id UNIQUE, name, issuer, client_id,          -- paid; at most one
                client_secret,                                          -- plain, as it is sent to the provider; never returned or audited
                created_at, updated_at)
+saml_providers(id, tenant_id UNIQUE, name, metadata,                   -- paid; at most one; the provider's own XML
+               subject_attribute, trust_emails, created_at, updated_at)
+saml_used_assertions(tenant_id, assertion_id, expires_at,              -- each logs someone in once, whichever copy it reaches
+                     PRIMARY KEY (tenant_id, assertion_id))
 
 api_tokens(id, tenant_id, user_id,             -- acts as this user (A6)
            name, prefix,                        -- e.g. "fft_ab12" shown in the UI
@@ -189,12 +193,12 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 | Usage | `GET /projects/{p}/flags/{f}/usage?days=30` |
 | Audit | `GET /audit?project=&env=&flag=&actor=&action=&from=&to=`, newest first, paged by cursor; any signed-in user. `flag` (a key; needs `project`) selects the events of every flag that had that key in the project, deleted ones included, for its history; `actor` matches `actor.display` (a user's email) in any case; `from` is inclusive, `to` exclusive (RFC 3339) |
 | License | `GET /license` (any signed-in user: status `none`/`active`/`expiring`/`grace`/`expired`, the license, and each paid feature's access `locked`/`available`/`read_only`), `PUT /license` `{license}` (admin; 422 unless correctly signed; audited as `license.installed`). License file: `toggler-license-v1.<base64url JSON payload>.<base64url Ed25519 signature>`, payload `{id, licensee, issued_at, expires_at, features}` with features from `sso`, `scim`, `roles`, `audit_export` |
-| Single sign-on (paid) | `GET /sso` (public; what the login page offers), `GET/PUT/DELETE /sso/oidc` (admin; the client secret is never returned), `GET /sso/oidc/login` and `GET /sso/oidc/callback` (for browsers: they redirect, with `?sso_error=<reason>` to the login page on failure) |
-| Paid (`/ee`) | `/sso/*`, `/scim/v2/*`, `/roles/*`, `/audit/export/*`, all returning `402` unless the license covers the feature, and `402` to writes once the license is read-only (30 days after expiry) |
+| Single sign-on (paid) | `GET /sso` (public; what the login page offers), `GET/PUT/DELETE /sso/oidc` (admin; the client secret is never returned), `GET /sso/oidc/login` and `GET /sso/oidc/callback` (for browsers: they redirect, with `?sso_error=<reason>` to the login page on failure), `GET/PUT/DELETE /sso/saml` (admin), `GET /sso/saml/login`, `POST /sso/saml/acs` (likewise for browsers) |
+| Paid (`/ee`) | `/sso/*`, `/scim/v2/*`, `/roles/*`, `/audit/export/*`, all returning `402` unless the license covers the feature, and `402` to writes, except logging in, once the license is read-only (30 days after expiry) |
 
 **Password links:** the server sends no email (Postgres is the only dependency), so an admin hands a new or reset user a one-time link, `PUBLIC_URL/set-password#token=…`, with which they set their own password. The token sits in the fragment so it stays out of server and proxy logs; only its hash is stored. A link works once, until `PASSWORD_LINK_TTL`, and is replaced by any newer link for the same user; a disabled user's link is refused.
 
-**Single sign-on accounts (ADR-0015):** a provider account's first login is linked to the user with its email, only if the provider reports the email as verified; with no such user, a member is created. Later logins go by issuer and subject alone. A user has at most one account per issuer, so an email that passes to someone else at the provider opens nothing; `reset-password` unlinks. Disabled users are refused. Passwords keep working. While the license is read-only, linked users still log in and nothing new is linked or created.
+**Single sign-on accounts (ADR-0015):** a provider account's first login is linked to the user with its email, only if the provider reports the email as verified; with no such user, a member is created. Later logins go by issuer and subject alone. A user has at most one account per issuer, so an email that passes to someone else at the provider opens nothing; `reset-password` unlinks. Disabled users are refused. Passwords keep working. While the license is read-only, linked users still log in and nothing new is linked or created. SAML follows the same rules (ADR-0016): an email counts as verified if the admin vouches for the provider or the assertion says so, and the account ID must be a persistent NameID or a chosen attribute, never the email.
 
 **Permissions (free edition):** Admin can do everything. Member can manage flags and values, create and review change requests, and manage their own API tokens. Member **cannot** manage users, environment protection settings, SDK keys or the license.
 

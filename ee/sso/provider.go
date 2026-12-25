@@ -166,16 +166,21 @@ func (p *Provider) audited() map[string]any {
 	return map[string]any{"name": p.Name, "issuer": p.Issuer, "client_id": p.ClientID}
 }
 
-// validIssuer allows https, and http only on this machine, as for a
-// provider under test: over plain http, anyone on the way could sign in as
-// anyone.
+// validIssuer checks an OpenID Connect provider's address.
 func validIssuer(issuer string) error {
 	u, err := url.Parse(issuer)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		(u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname()))) {
+	if err != nil || u.RawQuery != "" || !secureURL(u) {
 		return apperr.Invalid("issuer", "must be an https URL, such as https://login.example.com")
 	}
 	return nil
+}
+
+// secureURL reports whether u may be a provider's address: https, or http
+// only on this machine, as for a provider under test. Over plain http,
+// anyone on the way could sign in as anyone.
+func secureURL(u *url.URL) bool {
+	return u.Host != "" && u.User == nil && u.Fragment == "" &&
+		(u.Scheme == "https" || u.Scheme == "http" && loopback(u.Hostname()))
 }
 
 func loopback(host string) bool {

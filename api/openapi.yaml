@@ -13,8 +13,8 @@ info:
 
     Paid features live under /api/v1/sso, /api/v1/scim/v2, /api/v1/roles
     and /api/v1/audit/export. Every request there answers 402 unless the
-    installed license covers the feature, and every write answers 402 once
-    the license is read-only (see GET /api/v1/license).
+    installed license covers the feature, and every write but logging in
+    answers 402 once the license is read-only (see GET /api/v1/license).
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -1101,8 +1101,8 @@ paths:
       operationId: ssoOptions
       summary: Which ways to log in through an identity provider there are.
       description: >
-        For the login page, so it needs no login. `oidc` is null until an
-        admin sets a provider. Paid: 402 without a license that covers `sso`.
+        For the login page, so it needs no login. `oidc` and `saml`
+        are null until an admin sets such a provider. Paid: 402 without a license that covers `sso`.
       responses:
         "200":
           description: What to offer.
@@ -1246,6 +1246,143 @@ paths:
           in: query
           schema:
             type: string
+      responses:
+        "302":
+          $ref: "#/components/responses/SSORedirect"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/sso/saml:
+    get:
+      tags: [sso]
+      operationId: getSAML
+      summary: The SAML identity provider users may log in through. Admin only.
+      description: >
+        `provider` is null until one is set. Register `acs_url` and
+        `sp_entity_id` with the provider.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "200":
+          description: The provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SAMLSettings"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [sso]
+      operationId: setSAML
+      summary: Set the SAML identity provider. Admin only.
+      description: >
+        Answers 409 if `PUBLIC_URL` is plain http, except on localhost:
+        browsers then drop the cookie a SAML login needs. Audited as
+        `sso.saml.updated`.
+      security:
+        - session: []
+        - apiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SAMLProviderEdit"
+      responses:
+        "200":
+          description: The provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SAMLSettings"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [sso]
+      operationId: removeSAML
+      summary: Remove the SAML identity provider. Admin only.
+      description: >
+        Nobody can log in through it any more; sessions already started go
+        on. Audited as `sso.saml.removed`.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/sso/saml/login:
+    get:
+      tags: [sso]
+      operationId: loginWithSAML
+      summary: Send the browser to the SAML identity provider to log in.
+      description: >
+        For a link in a browser, not for scripts. If the login can't start,
+        it redirects to the login page with an `sso_error` reason.
+      responses:
+        "302":
+          $ref: "#/components/responses/SSORedirect"
+        "402":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/sso/saml/acs:
+    post:
+      tags: [sso]
+      operationId: finishSAMLLogin
+      summary: Where the SAML identity provider has the browser post its response.
+      description: >
+        The assertion consumer service, for the HTTP-POST binding. It answers
+        and matches users as /api/v1/sso/oidc/callback does. The response
+        must answer a login started at /api/v1/sso/saml/login in the same
+        browser: logins started at the provider are refused. Unlike other
+        writes, it goes on while the license is read-only.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [SAMLResponse]
+              properties:
+                SAMLResponse:
+                  type: string
+                RelayState:
+                  type: string
       responses:
         "302":
           $ref: "#/components/responses/SSORedirect"
@@ -1941,8 +2078,16 @@ components:
     SSOOptions:
       type: object
       additionalProperties: false
-      required: [oidc]
+      required: [oidc, saml]
       properties:
+        saml:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [name]
+          properties:
+            name:
+              type: string
+              description: What to call the provider on the login button.
         oidc:
           type: [object, "null"]
           additionalProperties: false
@@ -1999,6 +2144,72 @@ components:
           description: >
             Leave it out to keep the current one. Required the first time,
             and whenever the issuer changes.
+
+    SAMLSettings:
+      type: object
+      additionalProperties: false
+      required: [provider, acs_url, sp_entity_id]
+      properties:
+        provider:
+          oneOf:
+            - $ref: "#/components/schemas/SAMLProvider"
+            - type: "null"
+        acs_url:
+          type: string
+          description: The assertion consumer service (reply) URL to register with the provider.
+        sp_entity_id:
+          type: string
+          description: The entity ID (audience) to register with the provider.
+
+    SAMLProvider:
+      type: object
+      additionalProperties: false
+      required: [name, entity_id, sso_url, certificate_valid_until, subject_attribute, trust_emails, updated_at]
+      properties:
+        name:
+          type: string
+        entity_id:
+          type: string
+          description: The provider's own entity ID, from its metadata.
+        sso_url:
+          type: string
+          description: Where logins are sent, from the metadata.
+        certificate_valid_until:
+          type: string
+          format: date-time
+          description: When its last signing certificate expires. Logins fail after that, until newer metadata is set.
+        subject_attribute:
+          type: string
+        trust_emails:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+
+    SAMLProviderEdit:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 50
+          description: What to call the provider on the login button.
+        metadata:
+          type: string
+          description: The provider's metadata XML. Leave it out to keep the current one. Required the first time.
+        subject_attribute:
+          type: string
+          description: >
+            The attribute that holds a permanent ID for the account. Empty to
+            use the NameID, which must then have the persistent format.
+        trust_emails:
+          type: boolean
+          default: false
+          description: >
+            Whether the provider sends only emails it has verified. If false,
+            a first login works only if the assertion has an `email_verified`
+            attribute that is `true`. One that is not `true` is always obeyed.
 
     SetupStatus:
       type: object

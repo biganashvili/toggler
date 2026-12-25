@@ -25,6 +25,7 @@ func Extension(d app.Deps, host *api.Host) {
 	h := &handler{
 		host: host, client: c, auth: d.Auth, publicURL: d.PublicURL, logger: d.Logger,
 		store: &store{pool: d.Pool, tenant: d.Tenant, logger: d.Logger, discover: c.discover},
+		saml:  &samlStore{pool: d.Pool, tenant: d.Tenant},
 	}
 	host.HandlePublic("GET /api/v1/sso", h.options)
 	host.HandleAdmin("GET /api/v1/sso/oidc", h.get)
@@ -32,12 +33,18 @@ func Extension(d app.Deps, host *api.Host) {
 	host.HandleAdmin("DELETE /api/v1/sso/oidc", h.remove)
 	host.HandlePublic("GET /api/v1/sso/oidc/login", h.login)
 	host.HandlePublic("GET "+callbackPath, h.callback)
+	host.HandleAdmin("GET "+samlPath, h.getSAML)
+	host.HandleAdmin("PUT "+samlPath, h.putSAML)
+	host.HandleAdmin("DELETE "+samlPath, h.removeSAML)
+	host.HandlePublic("GET "+samlPath+"/login", h.loginSAML)
+	host.HandleSignIn("POST "+acsPath, h.acs)
 }
 
 type handler struct {
 	host      *api.Host
 	client    *client
 	store     *store
+	saml      *samlStore
 	auth      *auth.Service
 	publicURL *url.URL
 	logger    *slog.Logger
@@ -48,12 +55,18 @@ func (h *handler) options(w http.ResponseWriter, r *http.Request) {
 	type button struct {
 		Name string `json:"name"`
 	}
+	var oidc, saml *button
 	p, err := h.store.get(r.Context())
-	var oidc *button
 	if p != nil {
 		oidc = &button{p.Name}
 	}
-	h.host.Respond(w, r, http.StatusOK, map[string]any{"oidc": oidc}, err)
+	if err == nil {
+		var sp *SAMLProvider
+		if sp, err = h.saml.get(r.Context()); sp != nil {
+			saml = &button{sp.Name}
+		}
+	}
+	h.host.Respond(w, r, http.StatusOK, map[string]any{"oidc": oidc, "saml": saml}, err)
 }
 
 // view is the provider as admins see it, with the address to register there.
@@ -145,6 +158,12 @@ func (h *handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.failed(w, r, "failed", err)
 		return
 	}
+	h.enter(w, r, id)
+}
+
+// enter logs in whoever a provider says id is, by the account rules every
+// protocol shares (ADR-0015).
+func (h *handler) enter(w http.ResponseWriter, r *http.Request, id auth.ExternalIdentity) {
 	// Once the license is read-only, users already linked still get in, and
 	// nothing new is written (ADR-0009).
 	writable, err := h.host.Writable(r.Context(), license.SSO)

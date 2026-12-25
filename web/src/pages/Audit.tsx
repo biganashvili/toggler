@@ -20,7 +20,7 @@ const ACTIONS = [
   "license.installed",
   "project.archived", "project.created", "project.updated",
   "sdk_key.created", "sdk_key.revoked", "sdk_key.rotated",
-  "sso.oidc.removed", "sso.oidc.updated",
+  "sso.oidc.removed", "sso.oidc.updated", "sso.saml.removed", "sso.saml.updated",
   "user.created", "user.identity_linked", "user.password_reset", "user.password_set", "user.updated",
 ];
 

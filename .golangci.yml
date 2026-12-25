@@ -19,10 +19,17 @@ linters:
       - path: internal/api/session\.go
         linters: [gosec]
         text: "G124:"
-      # The single sign-on attempt cookie follows the same rule.
-      - path: ee/sso/routes\.go
+      # The OpenID Connect attempt cookie follows the same rule. The SAML one
+      # must be SameSite=None, as the provider's page posts back to us; it is
+      # always Secure (ADR-0016).
+      - path: ee/sso/(samlroutes|routes)\.go
         linters: [gosec]
         text: "G124:"
+      # Logging in sends the browser to the identity provider. Only an admin
+      # sets its address; nothing from the request picks where to go.
+      - path: ee/sso/routes\.go
+        linters: [gosec]
+        text: "G710:"
       # The SDK endpoints write snapshot bodies the server built itself, as
       # application/json or text/event-stream, never HTML. The request only
       # picks which snapshot, through its key, so there is no XSS.

@@ -59,7 +59,7 @@ func access(t *testing.T, r response) map[string]string {
 // nothing is built yet, so a request the license lets through gets 404 from
 // the router.
 var paidPaths = map[license.Feature]string{
-	license.SSO:         "/api/v1/sso/saml",
+	license.SSO:         "/api/v1/sso/unbuilt",
 	license.SCIM:        "/api/v1/scim/v2/Users",
 	license.Roles:       "/api/v1/roles",
 	license.AuditExport: "/api/v1/audit/export/webhook",
