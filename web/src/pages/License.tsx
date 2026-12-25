@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { problemMessage, type LicenseState, type PaidFeature } from "../api/client";
 import { ErrorText, useSubmit } from "../load";
 import { useSession } from "../session";
+import { Badge, Button, CardTitle, Label, PageTitle, Textarea, card, cx, hint, muted, narrowPage } from "../ui";
 
 /** What each paid feature is, for people. */
 const FEATURE_NAMES: Record<PaidFeature, string> = {
@@ -41,7 +42,7 @@ export function LicenseBanner({ state }: { state?: LicenseState }) {
       return null;
   }
   return (
-    <p role="status" className={`banner ${state.status}`}>
+    <p role="status" className={cx("border-b px-5 py-3 lg:px-8", state.status === "expired" ? "border-destructive/25 bg-destructive/10 text-destructive" : "border-warning/30 bg-warning/10 text-warning")}>
       {text} {user.role === "admin" ? <Link to="/license">Install a new license</Link> : "Ask an admin to install a new license."}
     </p>
   );
@@ -51,29 +52,29 @@ export function LicenseBanner({ state }: { state?: LicenseState }) {
 export function LicensePage({ state, error, onInstalled }: { state?: LicenseState; error?: string; onInstalled: () => Promise<void> }) {
   const { user } = useSession();
   return (
-    <div className="page">
-      <h1>License</h1>
+    <div className={narrowPage}>
+      <PageTitle>License</PageTitle>
       <ErrorText error={error} />
       {state && (
         <>
-          <section className="card" aria-label="Current license">
+          <section className={card} aria-label="Current license">
             {state.license ? (
               <>
-                <h2>{state.license.licensee}</h2>
+                <CardTitle>{state.license.licensee}</CardTitle>
                 <p>{statusText(state)}</p>
-                <p className="muted">License {state.license.id}, installed {day(state.license.installed_at)}</p>
+                <p className={muted}>License {state.license.id}, installed {day(state.license.installed_at)}</p>
               </>
             ) : (
               <p>No license installed. Flags, environments, approvals and everything else in the free edition work without one; the paid features below need one.</p>
             )}
           </section>
-          <section className="card" aria-label="Paid features">
-            <h2>Paid features</h2>
-            <ul className="plain">
+          <section className={card} aria-label="Paid features">
+            <CardTitle>Paid features</CardTitle>
+            <ul className="grid divide-y divide-border">
               {state.features.map((f) => (
-                <li key={f.feature} className="row">
+                <li key={f.feature} className="flex items-center justify-between gap-3 py-2.5">
                   <span>{FEATURE_NAMES[f.feature]}</span>
-                  <span className={`badge ${f.access === "available" ? "" : "danger"}`}>{ACCESS_TEXT[f.access]}</span>
+                  <Badge tone={f.access === "available" ? "success" : f.access === "locked" ? "neutral" : "warning"}>{ACCESS_TEXT[f.access]}</Badge>
                 </li>
               ))}
             </ul>
@@ -116,15 +117,15 @@ function InstallLicense({ onInstalled }: { onInstalled: () => Promise<void> }) {
   };
 
   return (
-    <form className="card" onSubmit={onSubmit} aria-label="Install a license">
-      <h2>Install a license</h2>
-      <label>
+    <form className={card} onSubmit={onSubmit} aria-label="Install a license">
+      <CardTitle>Install a license</CardTitle>
+      <Label>
         License file
-        <textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="toggler-license-v1.…" />
-      </label>
-      <p className="hint muted">It is checked on this server, with no network access. The newest installed license replaces the current one.</p>
+        <Textarea className="font-mono" rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="toggler-license-v1.…" />
+      </Label>
+      <p className={hint}>It is checked on this server, with no network access. The newest installed license replaces the current one.</p>
       <ErrorText error={error} />
-      <button type="submit" disabled={busy}>Install license</button>
+      <Button type="submit" variant="primary" disabled={busy}>Install license</Button>
     </form>
   );
 }

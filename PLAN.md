@@ -48,7 +48,7 @@ Decisions that are hard to reverse or easy to misread are also recorded as ADRs 
 | # | Decision | Why |
 |---|---|---|
 | T1 | **Go server plus Postgres** (Postgres is required; no SQLite). Shipped as a Docker image and docker-compose. | One dependency, run several server copies from day one, a single code path. |
-| T2 | **Admin UI: React, TypeScript and Vite, built into the Go program.** Uses **only the public REST API**, with a TypeScript client generated from **OpenAPI**. | The OpenAPI spec also drives the docs and the future CLI and Terraform provider. |
+| T2 | **Admin UI: React, TypeScript, Tailwind CSS and Vite, built into the Go program.** Uses **only the public REST API**, with a TypeScript client generated from **OpenAPI**. | The OpenAPI spec also drives the docs and the future CLI and Terraform provider. |
 | T3 | **Management surfaces in v1: web UI plus REST API.** CLI and Terraform come later. | Built on the same API, so adding them later is cheap. |
 | T4 | **Each server copy serves SDKs from in-memory per-environment snapshots.** SDK traffic never touches Postgres. | Fast, cheap, and serving keeps working through database blips. |
 | T5 | **Change propagation:** write in a transaction, bump the environment `version`, then `NOTIFY env_changed`. Every copy `LISTEN`s and reloads. A version check every 30 seconds catches missed notifications. | No Redis or message queue. Postgres is the only dependency. |

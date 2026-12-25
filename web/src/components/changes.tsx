@@ -1,6 +1,7 @@
 import type { components } from "../api/schema";
 import { showValue } from "./values";
 import { approvals } from "./text";
+import { Badge, hint } from "../ui";
 
 export type ChangeRequest = components["schemas"]["ChangeRequest"];
 export type ChangeRequestStatus = components["schemas"]["ChangeRequestStatus"];
@@ -29,8 +30,8 @@ export const STATUS_HELP: Record<ChangeRequestStatus, string> = {
 
 /** A request's status as a badge; out-of-date ones stand out. */
 export function StatusBadge({ status }: { status: ChangeRequestStatus }) {
-  const tone = status === "stale" ? "badge stale" : status === "rejected" ? "badge danger" : status === "applied" ? "badge ok" : "badge";
-  return <span className={tone}>{LABELS[status]}</span>;
+  const tone = status === "stale" ? "warning" : status === "rejected" ? "danger" : status === "applied" ? "success" : "neutral";
+  return <Badge tone={tone}>{LABELS[status]}</Badge>;
 }
 
 export const statusLabel = (s: ChangeRequestStatus) => LABELS[s];
@@ -55,7 +56,7 @@ export function changeSummary(cr: ChangeRequest): string {
 export function Diff({ cr }: { cr: ChangeRequest }) {
   if (cr.kind === "archive") {
     return (
-      <p className="diff-line">
+      <p>
         <strong>{changeSummary(cr)}</strong> in every environment.
       </p>
     );
@@ -69,17 +70,17 @@ const show = (v: unknown) => (v === null || v === undefined ? "—" : typeof v =
 /** Two values side by side, before and after a change. */
 export function BeforeAfter({ before, after, beforeLabel = "Before", label = "Change" }: { before: unknown; after: unknown; beforeLabel?: string; label?: string }) {
   return (
-    <dl className="diff" aria-label={label}>
-      <div className="before">
-        <dt>{beforeLabel}</dt>
+    <dl className="grid gap-3 sm:grid-cols-2" aria-label={label}>
+      <div className="min-w-0 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2">
+        <dt className={hint}>{beforeLabel}</dt>
         <dd>
-          <pre>{show(before)}</pre>
+          <pre className="mt-1 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-title">{show(before)}</pre>
         </dd>
       </div>
-      <div className="after">
-        <dt>After</dt>
+      <div className="min-w-0 rounded-lg border border-success/25 bg-success/5 px-3 py-2">
+        <dt className={hint}>After</dt>
         <dd>
-          <pre>{show(after)}</pre>
+          <pre className="mt-1 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-title">{show(after)}</pre>
         </dd>
       </div>
     </dl>

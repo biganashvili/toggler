@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button } from "../ui";
 
 const LANGUAGES = ["Go", "Node", "Java", "OFREP"] as const;
 type Language = (typeof LANGUAGES)[number];
@@ -58,15 +59,22 @@ curl -X POST "${baseUrl}/ofrep/v1/evaluate/flags/${flag}" \\
 export function Snippets({ baseUrl, flag = "new-checkout" }: { baseUrl: string; flag?: string }) {
   const [language, setLanguage] = useState<Language>("Go");
   return (
-    <div className="snippets">
-      <div role="tablist" aria-label="Language">
+    <div className="grid gap-3">
+      <div role="tablist" aria-label="Language" className="flex w-fit gap-1 rounded-lg bg-muted p-1">
         {LANGUAGES.map((l) => (
-          <button key={l} type="button" role="tab" aria-selected={l === language} onClick={() => setLanguage(l)}>
+          <button
+            key={l}
+            type="button"
+            role="tab"
+            aria-selected={l === language}
+            onClick={() => setLanguage(l)}
+            className="cursor-pointer rounded-md px-3 py-1 font-medium text-muted-foreground hover:text-title aria-selected:bg-card aria-selected:text-title aria-selected:shadow-xs"
+          >
             {l}
           </button>
         ))}
       </div>
-      <pre role="tabpanel" aria-label={`${language} snippet`}>
+      <pre role="tabpanel" aria-label={`${language} snippet`} className="overflow-x-auto rounded-lg border border-border bg-muted p-4 text-xs leading-5 text-title">
         <code>{snippet(language, baseUrl, flag)}</code>
       </pre>
       <CopyButton text={snippet(language, baseUrl, flag)} label="Copy snippet" />
@@ -78,9 +86,8 @@ export function Snippets({ baseUrl, flag = "new-checkout" }: { baseUrl: string; 
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState<boolean>();
   return (
-    <span className="row">
-      <button
-        type="button"
+    <span className="inline-flex flex-wrap items-center gap-3">
+      <Button
         onClick={() =>
           navigator.clipboard?.writeText(text).then(
             () => setCopied(true),
@@ -89,7 +96,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
         }
       >
         {label}
-      </button>
+      </Button>
       {copied === true && <span role="status">Copied.</span>}
       {copied === false && <span role="status">Can't reach the clipboard here: select the text and copy it.</span>}
     </span>

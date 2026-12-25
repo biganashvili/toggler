@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { components } from "../api/schema";
 import { when } from "./text";
+import { Badge, Table, cx, hint, muted } from "../ui";
 
 type Usage = components["schemas"]["FlagUsage"];
 
@@ -20,16 +21,16 @@ export function isStale(f: { created_at: string; last_evaluated_at: string | nul
 
 export function StaleBadge({ days }: { days: number }) {
   return (
-    <span className="badge stale" title={`No evaluations reported for ${days} days`}>
+    <Badge tone="warning" title={`No evaluations reported for ${days} days`}>
       Stale
-    </span>
+    </Badge>
   );
 }
 
 /** "Last evaluated …", or why there is no such time. */
 export function LastEvaluated({ at }: { at: string | null }) {
   if (!at) {
-    return <p className="muted">Never evaluated, or not since usage was last kept. Providers with usage reporting off report nothing.</p>;
+    return <p className={muted}>Never evaluated, or not since usage was last kept. Providers with usage reporting off report nothing.</p>;
   }
   return (
     <p>
@@ -76,7 +77,7 @@ export function UsageChart({ usage, envName }: { usage: Usage; envName: (key: st
   const series = days(usage);
   const [active, setActive] = useState<number>();
   const max = Math.max(0, ...series.map((d) => d.total));
-  if (max === 0) return <p className="muted">No evaluations reported in the last {series.length} days.</p>;
+  if (max === 0) return <p className={muted}>No evaluations reported in the last {series.length} days.</p>;
 
   const band = W / series.length;
   const bar = Math.min(BAR_MAX, band * 0.6);
@@ -85,14 +86,19 @@ export function UsageChart({ usage, envName }: { usage: Usage; envName: (key: st
   const shown = active === undefined ? undefined : series[active];
 
   return (
-    <figure className="usage-chart">
-      <div className="plot">
-        <svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`Daily evaluations, ${dayLabel(usage.from)} to ${dayLabel(usage.to)}`}>
-          <line className="grid" x1={0} x2={W} y1={y(max)} y2={y(max)} />
-          <text className="axis" x={0} y={y(max) - 4}>
+    <figure className="grid gap-1.5">
+      <div className="relative">
+        <svg
+          className="block h-auto w-full overflow-visible"
+          viewBox={`0 0 ${W} ${H}`}
+          role="group"
+          aria-label={`Daily evaluations, ${dayLabel(usage.from)} to ${dayLabel(usage.to)}`}
+        >
+          <line className="stroke-border [stroke-dasharray:2_3]" x1={0} x2={W} y1={y(max)} y2={y(max)} />
+          <text className="fill-muted-foreground text-[11px]" x={0} y={y(max) - 4}>
             {count(max)}
           </text>
-          <line className="baseline" x1={0} x2={W} y1={H} y2={H} />
+          <line className="stroke-border" x1={0} x2={W} y1={H} y2={H} />
           {series.map((d, i) => {
             const x = i * band + (band - bar) / 2;
             const top = y(d.total);
@@ -101,13 +107,13 @@ export function UsageChart({ usage, envName }: { usage: Usage; envName: (key: st
               <g key={d.day}>
                 {d.total > 0 && (
                   <path
-                    className={i === active ? "bar active" : "bar"}
+                    className={i === active ? "fill-chart brightness-115" : "fill-chart"}
                     d={`M${x},${H} V${top + r} Q${x},${top} ${x + r},${top} H${x + bar - r} Q${x + bar},${top} ${x + bar},${top + r} V${H} Z`}
                   />
                 )}
                 {/* The hit target is the whole day's band, not just the bar. */}
                 <rect
-                  className="hit"
+                  className="fill-transparent outline-none focus-visible:stroke-ring"
                   x={i * band}
                   y={0}
                   width={band}
@@ -126,7 +132,7 @@ export function UsageChart({ usage, envName }: { usage: Usage; envName: (key: st
         {shown && (
           <div
             role="tooltip"
-            className="tooltip"
+            className="pointer-events-none absolute top-6 z-10 grid gap-0.5 rounded-lg border border-border bg-card px-3 py-2 text-xs whitespace-nowrap shadow-md"
             // Beside the day's bar, on whichever side has room.
             style={
               active! < series.length / 2
@@ -137,7 +143,7 @@ export function UsageChart({ usage, envName }: { usage: Usage; envName: (key: st
             <span>
               <strong>{count(shown.total)}</strong> evaluations
             </span>
-            <span className="muted">{dayLabel(shown.day)}</span>
+            <span className={muted}>{dayLabel(shown.day)}</span>
             {[...shown.byEnv].map(([env, n]) => (
               <span key={env}>
                 <strong>{count(n)}</strong> {envName(env)}
@@ -146,36 +152,38 @@ export function UsageChart({ usage, envName }: { usage: Usage; envName: (key: st
           </div>
         )}
       </div>
-      <figcaption className="axis-row muted">
+      <figcaption className={cx("flex justify-between", hint)}>
         <span>{dayLabel(usage.from)}</span>
         <span>Today (UTC)</span>
       </figcaption>
-      <details>
+      <details className="mt-2 grid gap-3">
         <summary>Show as table</summary>
-        <table aria-label="Daily evaluations">
-          <thead>
-            <tr>
-              <th>Day</th>
-              {envs.map((e) => (
-                <th key={e}>{envName(e)}</th>
-              ))}
-              <th>Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {series
-              .filter((d) => d.total > 0)
-              .map((d) => (
-                <tr key={d.day}>
-                  <td>{dayLabel(d.day)}</td>
-                  {envs.map((e) => (
-                    <td key={e}>{count(d.byEnv.get(e) ?? 0)}</td>
-                  ))}
-                  <td>{count(d.total)}</td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
+        <div className="mt-3">
+          <Table aria-label="Daily evaluations">
+            <thead>
+              <tr>
+                <th>Day</th>
+                {envs.map((e) => (
+                  <th key={e}>{envName(e)}</th>
+                ))}
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {series
+                .filter((d) => d.total > 0)
+                .map((d) => (
+                  <tr key={d.day}>
+                    <td>{dayLabel(d.day)}</td>
+                    {envs.map((e) => (
+                      <td key={e}>{count(d.byEnv.get(e) ?? 0)}</td>
+                    ))}
+                    <td>{count(d.total)}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </Table>
+        </div>
       </details>
     </figure>
   );

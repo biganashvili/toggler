@@ -7,6 +7,7 @@ import { ErrorText, LoadMore, useLoad, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
 import { when } from "../components/text";
 import { ConfirmInline } from "../components/confirm";
+import { Badge, Button, CardTitle, Input, Label, PageTitle, Select, Table, card, hint, muted, page, row } from "../ui";
 
 type PasswordLink = components["schemas"]["PasswordLink"];
 type Role = User["role"];
@@ -40,8 +41,8 @@ export function UsersPage({ license }: { license?: LicenseState }) {
   const { user } = useSession();
   if (user.role !== "admin") {
     return (
-      <div className="page">
-        <h1>Users</h1>
+      <div className={page}>
+        <PageTitle>Users</PageTitle>
         <p>Only admins can manage users.</p>
       </div>
     );
@@ -72,9 +73,9 @@ function ManageUsers({ customRoles }: { customRoles: CustomRole[] }) {
   const changed = (u: User) => setEdited((e) => ({ ...e, [u.id]: u }));
 
   return (
-    <div className="page">
-      <h1>Users</h1>
-      <p className="muted">
+    <div className={page}>
+      <PageTitle>Users</PageTitle>
+      <p className={muted}>
         Toggler sends no email. A new user, or one whose password you reset, gets a one-time link: send it to them, and they set their own
         password with it.
       </p>
@@ -87,14 +88,14 @@ function ManageUsers({ customRoles }: { customRoles: CustomRole[] }) {
       {link && <LinkPanel email={link.email} link={link.link} onDone={() => setLink(undefined)} />}
       <ErrorText error={users.error} />
       {users.items && (
-        <table aria-label="Users" className="users">
+        <Table aria-label="Users">
           <thead>
             <tr>
               <th>Email</th>
               <th>Role</th>
               <th>Added</th>
               <th>
-                <span className="visually-hidden">Actions</span>
+                <span className="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
@@ -103,7 +104,7 @@ function ManageUsers({ customRoles }: { customRoles: CustomRole[] }) {
               <UserRow key={u.id} customRoles={customRoles} user={edited[u.id] ?? u} self={u.id === me.id} onChanged={changed} onLink={(l) => setLink({ email: u.email, link: l })} />
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
       <LoadMore list={users} />
     </div>
@@ -130,24 +131,24 @@ function AddUser({ onAdded }: { onAdded: (u: User, link: PasswordLink) => void }
   };
 
   return (
-    <form className="card" onSubmit={onSubmit} aria-label="Add a user">
-      <h2>Add a user</h2>
-      <div className="row">
-        <label>
+    <form className={card} onSubmit={onSubmit} aria-label="Add a user">
+      <CardTitle>Add a user</CardTitle>
+      <div className="flex flex-wrap items-end gap-3">
+        <Label>
           Email
-          <input name="email" type="email" required autoComplete="off" />
-        </label>
-        <label>
+          <Input name="email" type="email" required autoComplete="off" />
+        </Label>
+        <Label>
           Role
-          <select name="role" defaultValue="member">
+          <Select name="role" defaultValue="member">
             <RoleOptions />
-          </select>
-        </label>
-        <button type="submit" disabled={busy}>
+          </Select>
+        </Label>
+        <Button type="submit" variant="primary" disabled={busy}>
           Add user
-        </button>
+        </Button>
       </div>
-      <p className="hint muted">Members manage flags and review changes. Admins also manage users, SDK keys, protection and the license. To limit a member, make a <Link to="/roles">custom role</Link>.</p>
+      <p className={hint}>Members manage flags and review changes. Admins also manage users, SDK keys, protection and the license. To limit a member, make a <Link to="/roles">custom role</Link>.</p>
       <ErrorText error={error} />
     </form>
   );
@@ -208,11 +209,11 @@ function UserRow({ user: u, customRoles, self, onChanged, onLink }: { user: User
     });
 
   return (
-    <tr className={disabled ? "muted" : undefined}>
+    <tr className={disabled ? "opacity-60" : undefined}>
       <td>
         {u.email}
-        {self && <span className="badge">you</span>}
-        {disabled && <span className="badge danger">disabled</span>}
+        {self && <Badge className="ml-2">you</Badge>}
+        {disabled && <Badge tone="danger" className="ml-2">disabled</Badge>}
       </td>
       <td>
         {self ? (
@@ -220,36 +221,35 @@ function UserRow({ user: u, customRoles, self, onChanged, onLink }: { user: User
           // out of this page; another admin can.
           <span>{roleLabel(u.role)}</span>
         ) : (
-          <label className="inline">
-            <span className="visually-hidden">Role of {u.email}</span>
-            <select value={current?.id ?? u.role} onChange={(e) => void setRole(e.target.value)} disabled={busy}>
+          <Label inline>
+            <span className="sr-only">Role of {u.email}</span>
+            <Select value={current?.id ?? u.role} onChange={(e) => void setRole(e.target.value)} disabled={busy}>
               <RoleOptions />
               {offered.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Label>
         )}
       </td>
       <td>{when(u.created_at)}</td>
       <td>
         {/* Resetting your own password would sign you out before you could copy the link. */}
         {!self && !confirmingReset && (
-          <div className="row">
-            <button type="button" onClick={() => setConfirmingReset(true)} disabled={busy} aria-label={`Reset password of ${u.email}`}>
+          <div className={row}>
+            <Button onClick={() => setConfirmingReset(true)} disabled={busy} aria-label={`Reset password of ${u.email}`}>
               Reset password
-            </button>
-            <button
-              type="button"
-              className={disabled ? undefined : "danger"}
+            </Button>
+            <Button
+              variant={disabled ? "default" : "danger"}
               onClick={() => void edit({ disabled: !disabled })}
               disabled={busy}
               aria-label={`${disabled ? "Enable" : "Disable"} ${u.email}`}
             >
               {disabled ? "Enable" : "Disable"}
-            </button>
+            </Button>
           </div>
         )}
         {confirmingReset && (

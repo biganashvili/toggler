@@ -74,3 +74,14 @@ it("shows why a project could not be created", async () => {
 
   expect((await screen.findByRole("alert")).textContent).toMatch(/already exists/);
 });
+
+it("opens the menu on narrow screens, and closes it once a page is chosen", async () => {
+  const s = scripted({ ...signedIn(), "GET /api/v1/projects": () => page([]) });
+  renderApp(s.api, "/projects");
+  const button = await screen.findByRole("button", { name: "Menu" });
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  await userEvent.click(button);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  await userEvent.click(screen.getByRole("link", { name: "Projects" }));
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+});

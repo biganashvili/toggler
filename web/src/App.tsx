@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router";
 import { problemMessage, type Api, type User } from "./api/client";
 import { Centered, LoginForm, SetPasswordForm, SetupWizard, ssoNotice } from "./Auth";
@@ -19,6 +19,8 @@ import { ProjectLayout } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
 import { ErrorText, UNREACHABLE, useLoad, useSubmit } from "./load";
 import { Session } from "./session";
+import { Button, cx } from "./ui";
+import { Brand, Icon } from "./ui/icons";
 
 type State =
   | { screen: "loading" }
@@ -81,9 +83,17 @@ export function App({ api }: { api: Api }) {
 
   switch (state.screen) {
     case "loading":
-      return <Centered><p aria-busy="true">Loading…</p></Centered>;
+      return (
+        <Centered>
+          <p aria-busy="true">Loading…</p>
+        </Centered>
+      );
     case "unreachable":
-      return <Centered><p role="alert">{UNREACHABLE}</p></Centered>;
+      return (
+        <Centered>
+          <p role="alert">{UNREACHABLE}</p>
+        </Centered>
+      );
     case "setup":
       return (
         <SetupWizard
@@ -111,8 +121,26 @@ export function App({ api }: { api: Api }) {
   }
 }
 
+function NavItem({ to, icon, children }: { to: string; icon: ComponentProps<typeof Icon>["name"]; children: ReactNode }) {
+  return (
+    <NavLink
+      to={to}
+      className={({ isActive }) =>
+        cx(
+          "flex items-center gap-3 rounded-lg px-3 py-2 font-medium transition-colors",
+          isActive ? "bg-primary/10 text-link" : "text-foreground hover:bg-accent hover:text-title",
+        )
+      }
+    >
+      <Icon name={icon} />
+      {children}
+    </NavLink>
+  );
+}
+
 function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: () => void }) {
   const { error, busy, submit } = useSubmit();
+  const [menu, setMenu] = useState(false);
   // For the expiry banner on every page and the license page.
   const license = useLoad(() => api.GET("/api/v1/license"), [api]);
 
@@ -125,46 +153,107 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
 
   return (
     <Session.Provider value={{ api, user }}>
-      <div className="shell">
-        <header>
-          <Link to="/projects" className="brand">Toggler</Link>
-          <span className="spacer" />
-          <NavLink to="/changes">Changes</NavLink>
-          <NavLink to="/audit">Audit log</NavLink>
-          {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
-          {user.role === "admin" && <NavLink to="/roles">Roles</NavLink>}
-          {user.role === "admin" && <NavLink to="/sso">Single sign-on</NavLink>}
-          {user.role === "admin" && <NavLink to="/provisioning">Provisioning</NavLink>}
-          <NavLink to="/tokens">API tokens</NavLink>
-          <Link to="/license">License</Link>
-          <span>{user.email}</span>
-          <button type="button" onClick={logout} disabled={busy}>Log out</button>
+      <div className="lg:grid lg:min-h-screen lg:grid-cols-[15rem_minmax(0,1fr)]">
+        <header className="border-b border-border bg-card lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:border-r lg:border-b-0">
+          <div className="flex items-center justify-between px-5 py-4">
+            <Link to="/projects" className="rounded">
+              <Brand />
+            </Link>
+            <button
+              type="button"
+              className="cursor-pointer rounded-lg p-1.5 text-title hover:bg-accent lg:hidden"
+              aria-label="Menu"
+              aria-expanded={menu}
+              aria-controls="menu"
+              onClick={() => setMenu(!menu)}
+            >
+              <Icon name="menu" />
+            </button>
+          </div>
+          {/* Always there on wide screens; behind the button on narrow ones. */}
+          <div id="menu" className={cx("min-h-0 flex-1 flex-col lg:flex", menu ? "flex" : "hidden")}>
+            <nav aria-label="Main" className="grid flex-1 content-start gap-1 overflow-y-auto px-3 pb-4" onClick={() => setMenu(false)}>
+              <NavItem to="/projects" icon="projects">
+                Projects
+              </NavItem>
+              <NavItem to="/changes" icon="changes">
+                Changes
+              </NavItem>
+              <NavItem to="/audit" icon="audit">
+                Audit log
+              </NavItem>
+              <NavItem to="/tokens" icon="tokens">
+                API tokens
+              </NavItem>
+              <p className="mt-4 mb-1 px-3 text-xs font-medium text-muted-foreground">Settings</p>
+              {user.role === "admin" && (
+                <NavItem to="/users" icon="users">
+                  Users
+                </NavItem>
+              )}
+              {user.role === "admin" && (
+                <NavItem to="/roles" icon="roles">
+                  Roles
+                </NavItem>
+              )}
+              {user.role === "admin" && (
+                <NavItem to="/sso" icon="sso">
+                  Single sign-on
+                </NavItem>
+              )}
+              {user.role === "admin" && (
+                <NavItem to="/provisioning" icon="provisioning">
+                  Provisioning
+                </NavItem>
+              )}
+              <NavItem to="/license" icon="license">
+                License
+              </NavItem>
+            </nav>
+            <div className="grid gap-3 border-t border-border px-5 py-4">
+              <span className="truncate font-medium text-title" title={user.email}>
+                {user.email}
+              </span>
+              <Button onClick={logout} disabled={busy}>
+                Log out
+              </Button>
+              <ErrorText error={error} />
+            </div>
+          </div>
         </header>
-        <LicenseBanner state={license.data} />
-        <ErrorText error={error} />
-        <main>
-          <Routes>
-            <Route path="/" element={<Navigate to="/projects" replace />} />
-            <Route path="/projects" element={<ProjectsPage />} />
-            <Route path="/projects/:project" element={<ProjectLayout />}>
-              <Route index element={<FlagsPage />} />
-              <Route path="environments" element={<EnvironmentsPage />} />
-              <Route path="sdk-keys" element={<SDKKeysPage />} />
-              <Route path="flags/:flag" element={<FlagPage />} />
-            </Route>
-            <Route path="/changes" element={<ChangesPage />} />
-            <Route path="/audit" element={<AuditPage license={license.data} />} />
-            <Route path="/audit/export" element={<AuditExportPage license={license.data} />} />
-            <Route path="/changes/:id" element={<ChangePage />} />
-            <Route path="/users" element={<UsersPage license={license.data} />} />
-            <Route path="/roles" element={<RolesPage license={license.data} />} />
-            <Route path="/sso" element={<SingleSignOnPage license={license.data} />} />
-            <Route path="/provisioning" element={<ProvisioningPage license={license.data} />} />
-            <Route path="/tokens" element={<TokensPage />} />
-            <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
-            <Route path="*" element={<p>There is no page here. <Link to="/projects">Go to projects</Link>.</p>} />
-          </Routes>
-        </main>
+        <div className="min-w-0">
+          <LicenseBanner state={license.data} />
+          <main className="px-5 py-6 lg:px-8 lg:py-8">
+            <Routes>
+              <Route path="/" element={<Navigate to="/projects" replace />} />
+              <Route path="/projects" element={<ProjectsPage />} />
+              <Route path="/projects/:project" element={<ProjectLayout />}>
+                <Route index element={<FlagsPage />} />
+                <Route path="environments" element={<EnvironmentsPage />} />
+                <Route path="sdk-keys" element={<SDKKeysPage />} />
+                <Route path="flags/:flag" element={<FlagPage />} />
+              </Route>
+              <Route path="/changes" element={<ChangesPage />} />
+              <Route path="/audit" element={<AuditPage license={license.data} />} />
+              <Route path="/audit/export" element={<AuditExportPage license={license.data} />} />
+              <Route path="/changes/:id" element={<ChangePage />} />
+              <Route path="/users" element={<UsersPage license={license.data} />} />
+              <Route path="/roles" element={<RolesPage license={license.data} />} />
+              <Route path="/sso" element={<SingleSignOnPage license={license.data} />} />
+              <Route path="/provisioning" element={<ProvisioningPage license={license.data} />} />
+              <Route path="/tokens" element={<TokensPage />} />
+              <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
+              <Route
+                path="*"
+                element={
+                  <p>
+                    There is no page here. <Link to="/projects">Go to projects</Link>.
+                  </p>
+                }
+              />
+            </Routes>
+          </main>
+        </div>
       </div>
     </Session.Provider>
   );

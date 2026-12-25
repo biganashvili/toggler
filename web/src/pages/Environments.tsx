@@ -5,7 +5,7 @@ import { can } from "../access";
 import { ErrorText, useSubmit } from "../load";
 import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
-
+import { Button, CardTitle, Checkbox, Input, Label, Select, card, empty, main, muted, row, withAside } from "../ui";
 
 /** The project's environments: create, rename, reorder, and protection. */
 export function EnvironmentsPage() {
@@ -13,18 +13,18 @@ export function EnvironmentsPage() {
   const { project } = useProject();
   const envs = ordered(project);
   return (
-    <>
+    <div className={withAside}>
       {envs.length === 0 ? (
-        <p>No environments yet. Flags need at least one; create it below.</p>
+        <p className={empty}>No environments yet. Flags need at least one; create it below.</p>
       ) : (
-        <ul aria-label="Environments" className="plain envs">
+        <ul aria-label="Environments" className={main}>
           {envs.map((e, i) => (
             <EnvironmentItem key={e.id} env={e} position={i + 1} last={i === envs.length - 1} />
           ))}
         </ul>
       )}
       {can(user, "manage", project.key) && <CreateEnvironment envs={envs} />}
-    </>
+    </div>
   );
 }
 
@@ -61,33 +61,37 @@ function EnvironmentItem({ env, position, last }: { env: Environment; position: 
   };
 
   return (
-    <li className="card">
-      <div className="row">
+    <li className={card}>
+      <div className={row}>
         {renaming ? (
-          <form onSubmit={onRename} className="inline">
-            <label>
+          <form onSubmit={onRename} className={row}>
+            <Label>
               Name
-              <input name="name" defaultValue={env.name} required autoFocus />
-            </label>
-            <button type="submit" disabled={busy}>Save</button>
-            <button type="button" onClick={() => setRenaming(false)}>Cancel</button>
+              <Input name="name" defaultValue={env.name} required autoFocus />
+            </Label>
+            <Button type="submit" variant="primary" disabled={busy}>
+              Save
+            </Button>
+            <Button onClick={() => setRenaming(false)}>Cancel</Button>
           </form>
         ) : (
           <>
-            <h2>{env.name}</h2>
-            <code className="muted">{env.key}</code>
-            {mayManage && <button type="button" onClick={() => setRenaming(true)}>Rename</button>}
+            <CardTitle>{env.name}</CardTitle>
+            <code className={muted}>{env.key}</code>
+            {mayManage && <Button onClick={() => setRenaming(true)}>Rename</Button>}
           </>
         )}
-        <span className="spacer" />
-        <button type="button" aria-label={`Move ${env.name} up`} disabled={position === 1 || busy || !mayManage} onClick={() => edit({ position: position - 1 })}>
+        <span className="flex-1" />
+        <Button aria-label={`Move ${env.name} up`} disabled={position === 1 || busy || !mayManage} onClick={() => edit({ position: position - 1 })}>
           Move up
-        </button>
-        <button type="button" aria-label={`Move ${env.name} down`} disabled={last || busy || !mayManage} onClick={() => edit({ position: position + 1 })}>
+        </Button>
+        <Button aria-label={`Move ${env.name} down`} disabled={last || busy || !mayManage} onClick={() => edit({ position: position + 1 })}>
           Move down
-        </button>
+        </Button>
       </div>
-      <p>{env.protected ? `Protected: ${approvals(env.required_approvals)} needed` : "Not protected"}</p>
+      <p className={env.protected ? "font-medium text-success" : muted}>
+        {env.protected ? `Protected: ${approvals(env.required_approvals)} needed` : "Not protected"}
+      </p>
       {user.role === "admin" && <Protection env={env} />}
       <ErrorText error={error} />
     </li>
@@ -114,25 +118,27 @@ function Protection({ env }: { env: Environment }) {
   };
 
   return (
-    <form className="protection" onSubmit={onSave} aria-label={`Protection of ${env.name}`}>
-      <label className="inline">
-        <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
+    <form className="flex flex-wrap items-end gap-4 border-t border-border pt-4" onSubmit={onSave} aria-label={`Protection of ${env.name}`}>
+      <Label inline>
+        <Checkbox checked={on} onChange={(e) => setOn(e.target.checked)} />
         Protected
-      </label>
+      </Label>
       {on && (
-        <label className="inline">
+        <Label inline>
           Required approvals
-          <input type="number" min={1} step={1} value={approvals} onChange={(e) => setApprovals(e.target.value)} />
-        </label>
+          <Input className="max-w-20" type="number" min={1} step={1} value={approvals} onChange={(e) => setApprovals(e.target.value)} />
+        </Label>
       )}
       {turningOff && (
-        <label>
+        <Label>
           Reason for turning protection off
-          <input value={reason} onChange={(e) => setReason(e.target.value)} />
-        </label>
+          <Input value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Label>
       )}
       <ErrorText error={error} />
-      <button type="submit" disabled={busy}>Save protection</button>
+      <Button type="submit" disabled={busy}>
+        Save protection
+      </Button>
     </form>
   );
 }
@@ -160,28 +166,32 @@ function CreateEnvironment({ envs }: { envs: Environment[] }) {
   };
 
   return (
-    <form className="card" onSubmit={onSubmit}>
-      <h2>New environment</h2>
-      <label>
+    <form className={card} onSubmit={onSubmit}>
+      <CardTitle>New environment</CardTitle>
+      <Label>
         Key
-        <input name="key" required pattern={SLUG_PATTERN} title="Lowercase letters, digits and dashes" />
-      </label>
-      <label>
+        <Input name="key" required pattern={SLUG_PATTERN} title="Lowercase letters, digits and dashes" />
+      </Label>
+      <Label>
         Name
-        <input name="name" />
-      </label>
+        <Input name="name" />
+      </Label>
       {envs.length > 0 && (
-        <label>
+        <Label>
           Copy values from
-          <select name="source" defaultValue={envs[0]!.key}>
+          <Select name="source" defaultValue={envs[0]!.key}>
             {envs.map((e) => (
-              <option key={e.id} value={e.key}>{e.name}</option>
+              <option key={e.id} value={e.key}>
+                {e.name}
+              </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Label>
       )}
       <ErrorText error={error} />
-      <button type="submit" disabled={busy}>Create environment</button>
+      <Button type="submit" variant="primary" disabled={busy}>
+        Create environment
+      </Button>
     </form>
   );
 }

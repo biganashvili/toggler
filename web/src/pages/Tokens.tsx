@@ -6,6 +6,7 @@ import { ErrorText, useLoad, useSubmit } from "../load";
 import { useSession } from "../session";
 import { when } from "../components/text";
 import { ConfirmInline } from "../components/confirm";
+import { Button, CardTitle, Input, Label, PageTitle, Select, Table, card, empty, muted, page } from "../ui";
 
 type APIToken = components["schemas"]["APIToken"];
 
@@ -37,9 +38,9 @@ export function TokensPage() {
   const [issued, setIssued] = useState<string>();
 
   return (
-    <div className="page">
-      <h1>API tokens</h1>
-      <p className="muted">
+    <div className={page}>
+      <PageTitle>API tokens</PageTitle>
+      <p className={muted}>
         A token lets scripts and CI use the API as you: with your permissions, and your approval rules. Send it as{" "}
         <code>Authorization: Bearer &lt;token&gt;</code>. Revoke a token you no longer use, or one that may have leaked.
       </p>
@@ -67,9 +68,9 @@ export function TokensPage() {
         />
       )}
       <ErrorText error={tokens.error} />
-      {tokens.data && tokens.data.items.length === 0 && <p>No tokens yet.</p>}
+      {tokens.data && tokens.data.items.length === 0 && <p className={empty}>No tokens yet.</p>}
       {tokens.data && tokens.data.items.length > 0 && (
-        <table aria-label="API tokens" className="tokens">
+        <Table aria-label="API tokens">
           <thead>
             <tr>
               <th>Name</th>
@@ -77,7 +78,7 @@ export function TokensPage() {
               <th>Last used</th>
               <th>State</th>
               <th>
-                <span className="visually-hidden">Actions</span>
+                <span className="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
@@ -86,7 +87,7 @@ export function TokensPage() {
               <TokenRow key={t.id} token={t} onChanged={tokens.reload} />
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
     </div>
   );
@@ -112,26 +113,26 @@ function CreateToken({ onCreated }: { onCreated: (token: string) => Promise<void
   };
 
   return (
-    <form className="card" onSubmit={onSubmit} aria-label="Create a token">
-      <h2>Create a token</h2>
-      <div className="row">
-        <label>
+    <form className={card} onSubmit={onSubmit} aria-label="Create a token">
+      <CardTitle>Create a token</CardTitle>
+      <div className="flex flex-wrap items-end gap-3">
+        <Label>
           Name
-          <input name="name" required maxLength={100} placeholder="CI deploys" autoComplete="off" />
-        </label>
-        <label>
+          <Input name="name" required maxLength={100} placeholder="CI deploys" autoComplete="off" />
+        </Label>
+        <Label>
           Expires after
-          <select name="expires" defaultValue={EXPIRIES[0]!.value}>
+          <Select name="expires" defaultValue={EXPIRIES[0]!.value}>
             {EXPIRIES.map((x) => (
               <option key={x.label} value={x.value}>
                 {x.label}
               </option>
             ))}
-          </select>
-        </label>
-        <button type="submit" disabled={busy}>
+          </Select>
+        </Label>
+        <Button type="submit" variant="primary" disabled={busy}>
           Create token
-        </button>
+        </Button>
       </div>
       <ErrorText error={error} />
     </form>
@@ -153,7 +154,7 @@ function TokenRow({ token: t, onChanged }: { token: APIToken; onChanged: () => P
     });
 
   return (
-    <tr className={usable ? undefined : "muted"}>
+    <tr className={usable ? undefined : "opacity-60"}>
       <td>{t.name}</td>
       <td>
         <code>{t.prefix}…</code>
@@ -162,9 +163,9 @@ function TokenRow({ token: t, onChanged }: { token: APIToken; onChanged: () => P
       <td>{state(t)}</td>
       <td>
         {usable && !confirming && (
-          <button type="button" className="danger" onClick={() => setConfirming(true)} aria-label={`Revoke ${t.name}`}>
+          <Button variant="danger" onClick={() => setConfirming(true)} aria-label={`Revoke ${t.name}`}>
             Revoke
-          </button>
+          </Button>
         )}
         {confirming && (
           <ConfirmInline label={`Confirm revoking ${t.name}`} confirm="Yes, revoke" busy={busy} onConfirm={revoke} onCancel={() => setConfirming(false)}>

@@ -5,14 +5,15 @@ import { ConfirmInline } from "../components/confirm";
 import { CopyButton } from "../components/snippets";
 import { ErrorText, useLoad, useSubmit } from "../load";
 import { useSession } from "../session";
+import { Button, CardTitle, Checkbox, Input, Label, PageTitle, Textarea, card, hint, muted, narrowPage, notice } from "../ui";
 
 /** Admin only: the identity provider users may log in through (a paid feature). */
 export function SingleSignOnPage({ license }: { license?: LicenseState }) {
   const { user } = useSession();
   const access = license?.features.find((f) => f.feature === "sso")?.access;
   return (
-    <div className="page">
-      <h1>Single sign-on</h1>
+    <div className={narrowPage}>
+      <PageTitle>Single sign-on</PageTitle>
       {user.role !== "admin" ? (
         <p>Only admins can set up single sign-on.</p>
       ) : access === "locked" ? (
@@ -33,11 +34,11 @@ function Settings({ readOnly }: { readOnly: boolean }) {
   const saml = useLoad(() => api.GET("/api/v1/sso/saml"), [api]);
   return (
     <>
-      <p className="muted">
+      <p className={muted}>
         Users log in through your identity provider, over OpenID Connect or SAML. The first time, they are matched to their Toggler user by
         email, which the provider must have verified. Anyone new becomes a member. Passwords keep working.
       </p>
-      {readOnly && <p role="status">The license has expired: users who have logged in this way before still can, but nothing here can be changed.</p>}
+      {readOnly && <p role="status" className={notice("warning")}>The license has expired: users who have logged in this way before still can, but nothing here can be changed.</p>}
       <ErrorText error={oidc.error} />
       {oidc.data && (
         <>
@@ -86,32 +87,32 @@ function OIDCForm({ settings: { provider, redirect_url }, readOnly, onChanged }:
   };
 
   return (
-    <form className="card" onSubmit={onSubmit} aria-label="OpenID Connect provider">
-      <h2>OpenID Connect provider</h2>
-      <label>
+    <form className={card} onSubmit={onSubmit} aria-label="OpenID Connect provider">
+      <CardTitle>OpenID Connect provider</CardTitle>
+      <Label>
         Redirect URL
-        <input readOnly value={redirect_url} onFocus={(e) => e.currentTarget.select()} />
-      </label>
-      <p className="hint muted">Register this address with your provider. <CopyButton text={redirect_url} label="Copy redirect URL" /></p>
-      <label>
+        <Input readOnly value={redirect_url} onFocus={(e) => e.currentTarget.select()} />
+      </Label>
+      <p className={hint}>Register this address with your provider. <CopyButton text={redirect_url} label="Copy redirect URL" /></p>
+      <Label>
         Name
-        <input name="name" required maxLength={50} defaultValue={provider?.name} placeholder="Okta" disabled={readOnly} />
-      </label>
-      <label>
+        <Input name="name" required maxLength={50} defaultValue={provider?.name} placeholder="Okta" disabled={readOnly} />
+      </Label>
+      <Label>
         Issuer URL
-        <input name="issuer" type="url" required value={issuer} onChange={(e) => setIssuer(e.target.value)} placeholder="https://login.example.com" disabled={readOnly} />
-      </label>
-      <label>
+        <Input name="issuer" type="url" required value={issuer} onChange={(e) => setIssuer(e.target.value)} placeholder="https://login.example.com" disabled={readOnly} />
+      </Label>
+      <Label>
         Client ID
-        <input name="client_id" required defaultValue={provider?.client_id} autoComplete="off" disabled={readOnly} />
-      </label>
-      <label>
+        <Input name="client_id" required defaultValue={provider?.client_id} autoComplete="off" disabled={readOnly} />
+      </Label>
+      <Label>
         Client secret
-        <input name="client_secret" type="password" autoComplete="new-password" required={!keepsSecret} disabled={readOnly} />
-      </label>
-      {keepsSecret && <p className="hint muted">Leave the secret empty to keep the current one.</p>}
+        <Input name="client_secret" type="password" autoComplete="new-password" required={!keepsSecret} disabled={readOnly} />
+      </Label>
+      {keepsSecret && <p className={hint}>Leave the secret empty to keep the current one.</p>}
       <ErrorText error={error} />
-      {!readOnly && <button type="submit" disabled={busy}>{provider ? "Save" : "Turn on OpenID Connect"}</button>}
+      {!readOnly && <Button type="submit" variant="primary" disabled={busy}>{provider ? "Save" : "Turn on OpenID Connect"}</Button>}
     </form>
   );
 }
@@ -139,48 +140,48 @@ function SAMLForm({ settings: { provider, acs_url, sp_entity_id }, readOnly, onC
   };
 
   return (
-    <form className="card" onSubmit={onSubmit} aria-label="SAML provider">
-      <h2>SAML provider</h2>
-      <label>
+    <form className={card} onSubmit={onSubmit} aria-label="SAML provider">
+      <CardTitle>SAML provider</CardTitle>
+      <Label>
         ACS URL
-        <input readOnly value={acs_url} onFocus={(e) => e.currentTarget.select()} />
-      </label>
-      <label>
+        <Input readOnly value={acs_url} onFocus={(e) => e.currentTarget.select()} />
+      </Label>
+      <Label>
         Entity ID
-        <input readOnly value={sp_entity_id} onFocus={(e) => e.currentTarget.select()} />
-      </label>
-      <p className="hint muted">
+        <Input readOnly value={sp_entity_id} onFocus={(e) => e.currentTarget.select()} />
+      </Label>
+      <p className={hint}>
         Register both with your provider. <CopyButton text={acs_url} label="Copy ACS URL" /> <CopyButton text={sp_entity_id} label="Copy entity ID" />
       </p>
-      <label>
+      <Label>
         Name
-        <input name="name" required maxLength={50} defaultValue={provider?.name} placeholder="Okta" disabled={readOnly} />
-      </label>
-      <label>
+        <Input name="name" required maxLength={50} defaultValue={provider?.name} placeholder="Okta" disabled={readOnly} />
+      </Label>
+      <Label>
         Provider metadata (XML)
-        <textarea name="metadata" rows={6} required={!provider} spellCheck={false} placeholder="<EntityDescriptor …" disabled={readOnly} />
-      </label>
+        <Textarea className="font-mono" name="metadata" rows={6} required={!provider} spellCheck={false} placeholder="<EntityDescriptor …" disabled={readOnly} />
+      </Label>
       {provider && (
-        <p className="hint muted">
+        <p className={hint}>
           Now set to {provider.entity_id}, whose signing certificate is valid until {new Date(provider.certificate_valid_until).toLocaleDateString()}. Leave
           the metadata empty to keep it.
         </p>
       )}
-      <label>
+      <Label>
         Account ID attribute (optional)
-        <input name="subject_attribute" defaultValue={provider?.subject_attribute} autoComplete="off" disabled={readOnly} />
-      </label>
-      <p className="hint muted">Leave it empty if your provider sends a persistent NameID. It must hold an ID that never changes, not the email address.</p>
-      <label className="inline">
-        <input type="checkbox" name="trust_emails" defaultChecked={provider?.trust_emails ?? false} disabled={readOnly} />
+        <Input name="subject_attribute" defaultValue={provider?.subject_attribute} autoComplete="off" disabled={readOnly} />
+      </Label>
+      <p className={hint}>Leave it empty if your provider sends a persistent NameID. It must hold an ID that never changes, not the email address.</p>
+      <Label inline>
+        <Checkbox name="trust_emails" defaultChecked={provider?.trust_emails ?? false} disabled={readOnly} />
         This provider only sends email addresses it has verified
-      </label>
-      <p className="hint muted">
+      </Label>
+      <p className={hint}>
         Without this, nobody new can log in unless the provider sends an <code>email_verified</code> attribute. Don't tick it if people can change their own
         address there: they could take over anyone's user.
       </p>
       <ErrorText error={error} />
-      {!readOnly && <button type="submit" disabled={busy}>{provider ? "Save" : "Turn on SAML"}</button>}
+      {!readOnly && <Button type="submit" variant="primary" disabled={busy}>{provider ? "Save" : "Turn on SAML"}</Button>}
     </form>
   );
 }
@@ -201,7 +202,7 @@ function RemoveProvider({ protocol, name, remove, onRemoved }: { protocol: strin
           Nobody will be able to log in with {name}. Users without a password will need a password link.
         </ConfirmInline>
       ) : (
-        <button type="button" className="danger" onClick={() => setConfirming(true)}>Turn off {protocol}</button>
+        <Button variant="danger" onClick={() => setConfirming(true)}>Turn off {protocol}</Button>
       )}
       <ErrorText error={error} />
     </>

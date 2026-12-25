@@ -1,4 +1,5 @@
 import type { FlagType } from "../api/client";
+import { Badge, Input, Label, Switch, Textarea } from "../ui";
 
 export type { FlagType };
 
@@ -42,8 +43,7 @@ export function parseValue(t: FlagType, text: string): Parsed {
       } catch (e) {
         return { ok: false, error: `This is not valid JSON: ${(e as Error).message}` };
       }
-      if (v === null || typeof v !== "object" || Array.isArray(v))
-        return { ok: false, error: 'Enter a JSON object, such as {"seats": 5}.' };
+      if (v === null || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: 'Enter a JSON object, such as {"seats": 5}.' };
       return { ok: true, value: v };
     }
   }
@@ -55,6 +55,17 @@ export function showValue(t: FlagType | undefined, value: unknown): string {
   if (t === "boolean" || typeof value === "boolean") return value ? "On" : "Off";
   if (typeof value === "string") return value;
   return JSON.stringify(value);
+}
+
+/** A value in a table cell: on or off as a badge, anything else as code. */
+export function ValueCell({ type, value }: { type: FlagType; value: unknown }) {
+  const text = showValue(type, value);
+  if (type === "boolean" && value !== undefined) return <Badge tone={value ? "success" : "neutral"}>{text}</Badge>;
+  return (
+    <code className="block max-w-40 truncate text-title" title={text}>
+      {text}
+    </code>
+  );
 }
 
 /**
@@ -76,15 +87,8 @@ export function ValueEditor({
 }) {
   if (type === "boolean") {
     return (
-      <label className="switch">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label={label}
-          checked={text === "true"}
-          onChange={(e) => onText(e.target.checked ? "true" : "false")}
-          disabled={disabled}
-        />
+      <label className="inline-flex w-fit items-center gap-3 font-medium text-title">
+        <Switch aria-label={label} checked={text === "true"} onChange={(e) => onText(e.target.checked ? "true" : "false")} disabled={disabled} />
         <span>{text === "true" ? "On" : "Off"}</span>
       </label>
     );
@@ -92,12 +96,20 @@ export function ValueEditor({
   const parsed = parseValue(type, text);
   const hint = !parsed.ok && text !== "" ? parsed.error : undefined;
   return (
-    <label>
+    <Label>
       {label}
       {type === "object" ? (
-        <textarea rows={5} spellCheck={false} value={text} onChange={(e) => onText(e.target.value)} disabled={disabled} aria-invalid={!!hint} />
+        <Textarea
+          className="font-mono"
+          rows={5}
+          spellCheck={false}
+          value={text}
+          onChange={(e) => onText(e.target.value)}
+          disabled={disabled}
+          aria-invalid={!!hint}
+        />
       ) : (
-        <input
+        <Input
           inputMode={type === "number" ? "decimal" : undefined}
           value={text}
           onChange={(e) => onText(e.target.value)}
@@ -105,7 +117,7 @@ export function ValueEditor({
           aria-invalid={!!hint}
         />
       )}
-      {hint && <span className="hint error">{hint}</span>}
-    </label>
+      {hint && <span className="text-xs font-normal text-destructive">{hint}</span>}
+    </Label>
   );
 }

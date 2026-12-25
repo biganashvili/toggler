@@ -11,6 +11,7 @@ import { History } from "./flag/History";
 import { Pending, RequestNotice } from "./flag/notices";
 import { ValueCard } from "./flag/ValueCard";
 import { envName, ordered, useProject } from "./Project";
+import { Badge, Button, CardTitle, card, cx, muted, row } from "../ui";
 
 /** One flag: its value in each environment, its lifecycle and history. */
 export function FlagPage() {
@@ -35,12 +36,12 @@ export function FlagPage() {
   if (!flag.data) return <p aria-busy="true">Loading…</p>;
   const f = flag.data;
   return (
-    <article className="flag">
-      <header>
-        <h2>{f.key}</h2>
+    <article className="grid grid-cols-[minmax(0,1fr)] gap-6">
+      <header className="grid gap-2">
+        <h2 className="flex flex-wrap items-center gap-3 font-mono text-xl font-semibold text-title">{f.key}</h2>
         {f.name !== f.key && <p>{f.name}</p>}
-        {f.description && <p className="muted">{f.description}</p>}
-        <p className="muted">
+        {f.description && <p className={muted}>{f.description}</p>}
+        <p className={cx(row, muted)}>
           Type: {f.type}
           {isStale(f, DEFAULT_STALE_DAYS) && <StaleBadge days={DEFAULT_STALE_DAYS} />}
         </p>
@@ -54,13 +55,15 @@ export function FlagPage() {
         />
         <Pending requests={pendingFor(null)} />
       </header>
-      <div className="values">
+      <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {ordered(project).map((e) => (
           <ValueCard key={e.id} flag={f} env={e} onChanged={changed} pending={pendingFor(e.key)} />
         ))}
       </div>
-      <UsageSection flag={f} />
-      <History flag={f} changes={changes} />
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
+        <UsageSection flag={f} />
+        <History flag={f} changes={changes} />
+      </div>
     </article>
   );
 }
@@ -106,22 +109,22 @@ function Lifecycle({ flag, onChanged, onRequested }: { flag: Flag; onChanged: (f
     });
 
   return (
-    <div className="lifecycle">
-      {archived && <span className="badge">Archived</span>}
+    <div className={row}>
+      {archived && <Badge>Archived</Badge>}
       {!archived && mayArchive && (
-        <button type="button" onClick={() => void change("archive")} disabled={busy}>
+        <Button onClick={() => void change("archive")} disabled={busy}>
           Archive
-        </button>
+        </Button>
       )}
       {archived && mayArchive && (
-        <button type="button" onClick={() => void change("restore")} disabled={busy}>
+        <Button onClick={() => void change("restore")} disabled={busy}>
           Restore
-        </button>
+        </Button>
       )}
       {archived && mayManage && !confirming && (
-        <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy}>
+        <Button variant="danger" onClick={() => setConfirming(true)} disabled={busy}>
           Delete
-        </button>
+        </Button>
       )}
       {archived && confirming && (
         <ConfirmInline label="Confirm delete" confirm="Yes, delete" busy={busy} onConfirm={remove} onCancel={() => setConfirming(false)}>
@@ -139,13 +142,14 @@ function UsageSection({ flag }: { flag: Flag }) {
   const { api } = useSession();
   const { project } = useProject();
   const usage = useLoad(
-    () => api.GET("/api/v1/projects/{project}/flags/{flag}/usage", { params: { path: { project: project.key, flag: flag.key }, query: { days: 30 } } }),
+    () =>
+      api.GET("/api/v1/projects/{project}/flags/{flag}/usage", { params: { path: { project: project.key, flag: flag.key }, query: { days: 30 } } }),
     [api, project.key, flag.key],
   );
 
   return (
-    <section className="usage" aria-label="Usage">
-      <h3>Usage</h3>
+    <section className={card} aria-label="Usage">
+      <CardTitle level="h3">Usage</CardTitle>
       <LastEvaluated at={flag.last_evaluated_at} />
       <ErrorText error={usage.error} />
       {usage.data && <UsageChart usage={usage.data} envName={(key) => envName(project, key)} />}

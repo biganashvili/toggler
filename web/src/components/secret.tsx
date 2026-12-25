@@ -1,4 +1,5 @@
 import { CopyButton } from "./snippets";
+import { Button, Input, cx, notice, row } from "../ui";
 
 /**
  * A secret the server returns once (a new key, token or password link):
@@ -24,17 +25,17 @@ export function ShownOnce({
   onDone: () => void;
 }) {
   return (
-    <div className="issued" role="region" aria-label={title}>
-      <p>{note}</p>
-      <input readOnly value={value} aria-label={label} onFocus={(e) => e.currentTarget.select()} />
-      <div className="row">
+    <div className={cx("grid gap-3", notice("warning"))} role="region" aria-label={title}>
+      <p className="text-title">{note}</p>
+      <Input className="font-mono" readOnly value={value} aria-label={label} onFocus={(e) => e.currentTarget.select()} />
+      <div className={row}>
         {copies.map((c) => (
           <CopyButton key={c.label} text={c.text} label={c.label} />
         ))}
-        <span className="spacer" />
-        <button type="button" onClick={onDone}>
+        <span className="flex-1" />
+        <Button onClick={onDone}>
           I've stored it
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { problemMessage } from "./api/client";
+import { Button, notice } from "./ui";
 
 export const UNREACHABLE = "Can't reach the server. Check that it is running, then reload the page.";
 
@@ -86,15 +87,15 @@ export function useSubmit() {
 
 /** Shows a load or submit error, if any. */
 export function ErrorText({ error }: { error?: string }) {
-  return error ? <p role="alert" className="error">{error}</p> : null;
+  return error ? <p role="alert" className={notice("danger")}>{error}</p> : null;
 }
 
 /** The "Load more" button of a paged list, shown while there is more. */
 export function LoadMore({ list }: { list: { loadMore?: () => Promise<void>; loadingMore: boolean } }) {
   if (!list.loadMore) return null;
   return (
-    <button type="button" onClick={() => void list.loadMore?.()} disabled={list.loadingMore}>
+    <Button onClick={() => void list.loadMore?.()} disabled={list.loadingMore}>
       Load more
-    </button>
+    </Button>
   );
 }
