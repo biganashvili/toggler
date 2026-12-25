@@ -6,7 +6,7 @@ Around expiry, the license goes through these stages (#33):
 
 1. **Expiring:** a warning banner shows from 30 days before `expires_at`.
 2. **Grace:** for 30 days after `expires_at`, paid features keep working and the banner stays.
-3. **Expired:** paid features become read-only. Reads still work; writes answer 402, except logging in (ADR-0016) and shutting users out through provisioning (ADR-0017).
+3. **Expired:** paid features become read-only. Reads still work; writes answer 402, except logging in (ADR-0016) and shutting users out through provisioning (ADR-0017). Limits that custom roles set stay in force (ADR-0019).
 
 So customers get a warning before anything changes, and a month after expiry before anything stops.
 

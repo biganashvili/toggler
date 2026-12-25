@@ -42,14 +42,13 @@ const (
 // ErrProvisionedExists means another user has the user name or email.
 var ErrProvisionedExists = apperr.Conflict("a user with this userName or email already exists")
 
-const (
-	provisionedColumns = `u.id, u.email, u.role, u.created_at, u.disabled_at, coalesce(p.user_name, u.email), coalesce(p.external_id, '')`
-	provisionedFrom    = ` FROM users u LEFT JOIN provisioned_users p ON p.user_id = u.id WHERE u.tenant_id = $1 AND p.deleted_at IS NULL AND `
-)
+var provisionedColumns = userColumns("u") + `, coalesce(p.user_name, u.email), coalesce(p.external_id, '')`
+
+const provisionedFrom = ` FROM users u LEFT JOIN provisioned_users p ON p.user_id = u.id WHERE u.tenant_id = $1 AND p.deleted_at IS NULL AND `
 
 func (s *Service) scanProvisioned(row pgx.CollectableRow) (ProvisionedUser, error) {
 	u := ProvisionedUser{User: User{Tenant: s.tenant}}
-	err := row.Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &u.DisabledAt, &u.UserName, &u.ExternalID)
+	err := row.Scan(append(userFields(&u.User), &u.UserName, &u.ExternalID)...)
 	return u, err
 }
 
@@ -161,6 +160,8 @@ func (s *Service) EditProvisioned(ctx context.Context, by audit.Actor, id uuid.U
 // Deprovision is the provider deleting a user. They stay, disabled, for the
 // audit log and the changes they made, but lose every way in and any admin
 // role: their email may come back as somebody else's.
+// A custom role stays: it only limits them, and removing and adding someone
+// at the provider must not lift that.
 func (s *Service) Deprovision(ctx context.Context, by audit.Actor, id uuid.UUID) error {
 	err := s.changeUsers(ctx, func(tx pgx.Tx) error {
 		u, err := s.lockProvisioned(ctx, tx, id)

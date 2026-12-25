@@ -23,6 +23,9 @@ that section as the release notes (docs/releasing.md).
   older than a set number of days. Needs a license that covers
   `audit_export`. Without a retention policy, events are still kept with no
   time limit.
+- **Custom roles (paid):** limit what a member can change, by project and
+  environment: for example, everything but production. Needs a license that
+  covers `roles`; limits stay in force if it lapses.
 
 ## [0.1.1] - 2026-12-24
 

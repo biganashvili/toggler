@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { problemMessage } from "../api/client";
 import { approvalCount, changeSummary, Diff, STATUS_HELP, StatusBadge, STATUSES, statusLabel, type ChangeRequest, type ChangeRequestStatus } from "../components/changes";
+import { can, canSomewhere } from "../access";
 import { ErrorText, LoadMore, useLoad, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
 import { when } from "../components/text";
@@ -227,12 +228,22 @@ function ChangeDetail({ cr, onChanged, onReload }: { cr: ChangeRequest; onChange
 }
 
 /**
+ * Whether the user's role lets them review cr. For archiving, which covers a
+ * whole project, the server decides unless they can't review there at all.
+ */
+function useMayReview(cr: ChangeRequest) {
+  const { user } = useSession();
+  return cr.environment ? can(user, "review", cr.project, cr.environment) : canSomewhere(user, "review", cr.project);
+}
+
+/**
  * Approve or reject (anyone but the requester, once each) or cancel (the
  * requester), while the request is pending.
  */
 function Actions({ cr, onChanged, onConflict }: { cr: ChangeRequest; onChanged: (cr: ChangeRequest) => void; onConflict: (message: string) => Promise<void> }) {
   const { api, user } = useSession();
   const { error, busy, submit } = useSubmit();
+  const mayReview = useMayReview(cr);
   const [comment, setComment] = useState("");
   const path = { id: cr.id };
   const mine = cr.requested_by.id === user.id;
@@ -275,6 +286,7 @@ function Actions({ cr, onChanged, onConflict }: { cr: ChangeRequest; onChanged: 
   if (reviewed) {
     return <p className="muted">You {reviewed.decision === "approve" ? "approved" : "rejected"} this.</p>;
   }
+  if (!mayReview) return <p className="muted">Your role doesn't let you review this.</p>;
   return (
     <section aria-label="Review" className="actions">
       <label>

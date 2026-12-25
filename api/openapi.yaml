@@ -16,6 +16,9 @@ info:
     installed license covers the feature, and every write answers 402
     once the license is read-only (see GET /api/v1/license), except logging
     in, and disabling or deleting users through SCIM.
+
+    A member may have a custom role, which limits what they change. A write
+    it doesn't grant answers 403, whatever the license.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -36,6 +39,7 @@ tags:
   - name: license
   - name: sso
   - name: scim
+  - name: roles
 
 paths:
   /healthz:
@@ -394,7 +398,8 @@ paths:
       summary: Change a user's role, or disable or enable them. Admin only.
       description: >
         Disabling ends the user's sessions at once and stops their API tokens. The last enabled admin
-        can't be demoted or disabled (409).
+        can't be demoted or disabled (409). Setting `role` removes any custom
+        role, so a member's limits can be lifted without a license.
       security:
         - session: []
         - apiToken: []
@@ -1753,6 +1758,191 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/roles:
+    get:
+      tags: [roles]
+      operationId: listRoles
+      summary: List custom roles, by name. Admin only.
+      description: >
+        Not paged: every role is in the answer.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "200":
+          description: The roles.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomRoleList"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [roles]
+      operationId: createRole
+      summary: Create a custom role. Admin only.
+      description: >
+        A member with a custom role may change only what its grants allow.
+        Grants add up, and a role without any can only read. Audited as
+        `role.created`.
+      security:
+        - session: []
+        - apiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomRoleEdit"
+      responses:
+        "201":
+          description: The role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomRoleDetail"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "415":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/roles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The role's id.
+        schema:
+          type: string
+    put:
+      tags: [roles]
+      operationId: replaceRole
+      summary: Change a custom role. Admin only.
+      description: >
+        Counts at once for everyone who has it. Audited as `role.updated`.
+      security:
+        - session: []
+        - apiToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomRoleEdit"
+      responses:
+        "200":
+          description: The role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomRoleDetail"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "415":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [roles]
+      operationId: deleteRole
+      summary: Delete a custom role nobody has. Admin only.
+      description: >
+        409 while users have it, as they would lose their limits. Audited as
+        `role.deleted`.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/roles/{id}/users/{user}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The role's id.
+        schema:
+          type: string
+      - name: user
+        in: path
+        required: true
+        description: The user's id.
+        schema:
+          type: string
+    put:
+      tags: [roles]
+      operationId: assignRole
+      summary: Give a user a custom role. Admin only.
+      description: >
+        It replaces any other role; an admin becomes a member. To take it
+        away, set `role` with PATCH /api/v1/users/{id}, which works without a
+        license. Audited as `user.updated`.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/audit:
     get:
       tags: [audit]
@@ -3054,7 +3244,7 @@ components:
 
     User:
       type: object
-      required: [id, email, role, created_at, disabled_at, tenant]
+      required: [id, email, role, custom_role, created_at, disabled_at, tenant]
       properties:
         id:
           type: string
@@ -3063,6 +3253,11 @@ components:
           type: string
         role:
           $ref: "#/components/schemas/Role"
+        custom_role:
+          description: Limits what a member may change; null for no limits.
+          oneOf:
+            - $ref: "#/components/schemas/CustomRole"
+            - type: "null"
         created_at:
           type: string
           format: date-time
@@ -3077,6 +3272,84 @@ components:
       type: string
       enum: [admin, member]
       description: Admins can do everything; members manage projects, environments, flags and values (SPEC §5).
+
+    Permission:
+      type: string
+      enum: [manage, edit, review]
+      description: >
+        `manage`: the project itself: its name and environments, and creating,
+        describing and deleting flags; only for every environment.
+        `edit`: flags' values, or requesting a change where the environment is
+        protected. `review`: approving and rejecting change requests.
+        Archiving or restoring a flag needs `manage`, and `edit` in every
+        environment of the project; reviewing that needs `review` in every
+        protected one.
+
+    Grant:
+      type: object
+      additionalProperties: false
+      required: [project, environment, permissions]
+      properties:
+        project:
+          type: [string, "null"]
+          description: A project's key; null for every project.
+        environment:
+          type: [string, "null"]
+          description: An environment's key; null for every environment.
+        permissions:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Permission"
+
+    CustomRole:
+      type: object
+      required: [id, name, grants]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        grants:
+          type: array
+          items:
+            $ref: "#/components/schemas/Grant"
+
+    CustomRoleDetail:
+      allOf:
+        - $ref: "#/components/schemas/CustomRole"
+        - type: object
+          required: [users]
+          properties:
+            users:
+              type: integer
+              description: How many users have it.
+
+    CustomRoleList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomRoleDetail"
+
+    CustomRoleEdit:
+      type: object
+      additionalProperties: false
+      required: [name, grants]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+        grants:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Grant"
 
     UserPage:
       type: object

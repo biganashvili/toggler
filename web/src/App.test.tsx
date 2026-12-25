@@ -35,7 +35,7 @@ function fakeServer(opts: { users?: User[]; loggedInAs?: string } = {}) {
   const user = (email: string): ApiUser => ({
     id: "0190c3c0-0000-7000-8000-000000000001",
     email,
-    role: "admin",
+    role: "admin", custom_role: null,
     created_at: "2026-12-23T10:00:00Z",
     disabled_at: null,
     tenant: { id: "0190c3c0-0000-7000-8000-000000000000", name: "default" },

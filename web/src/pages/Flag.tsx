@@ -4,6 +4,7 @@ import { problemMessage, type Flag } from "../api/client";
 import { isChangeRequest } from "../components/changes";
 import { ConfirmInline } from "../components/confirm";
 import { DEFAULT_STALE_DAYS, isStale, LastEvaluated, StaleBadge, UsageChart } from "../components/usage";
+import { can } from "../access";
 import { ErrorText, useLoad, useSubmit } from "../load";
 import { useSession } from "../session";
 import { History } from "./flag/History";
@@ -66,7 +67,7 @@ export function FlagPage() {
 
 /** Archive or restore (which may need approval), and delete once archived. */
 function Lifecycle({ flag, onChanged, onRequested }: { flag: Flag; onChanged: (f: Flag) => void; onRequested: () => void }) {
-  const { api } = useSession();
+  const { api, user } = useSession();
   const { project } = useProject();
   const navigate = useNavigate();
   const [requested, setRequested] = useState<{ text: string; id: string }>();
@@ -74,6 +75,9 @@ function Lifecycle({ flag, onChanged, onRequested }: { flag: Flag; onChanged: (f
   const { error, busy, submit } = useSubmit();
   const path = { project: project.key, flag: flag.key };
   const archived = flag.archived_at !== null;
+  const mayManage = can(user, "manage", project.key);
+  // Archiving and restoring change what every environment serves.
+  const mayArchive = mayManage && project.environments.every((e) => can(user, "edit", project.key, e.key));
 
   const change = (action: "archive" | "restore") =>
     submit(async () => {
@@ -104,17 +108,17 @@ function Lifecycle({ flag, onChanged, onRequested }: { flag: Flag; onChanged: (f
   return (
     <div className="lifecycle">
       {archived && <span className="badge">Archived</span>}
-      {!archived && (
+      {!archived && mayArchive && (
         <button type="button" onClick={() => void change("archive")} disabled={busy}>
           Archive
         </button>
       )}
-      {archived && (
+      {archived && mayArchive && (
         <button type="button" onClick={() => void change("restore")} disabled={busy}>
           Restore
         </button>
       )}
-      {archived && !confirming && (
+      {archived && mayManage && !confirming && (
         <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy}>
           Delete
         </button>

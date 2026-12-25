@@ -46,6 +46,7 @@ export default defineConfig({
           { text: "Single sign-on", link: "/operate/single-sign-on" },
           { text: "User provisioning", link: "/operate/user-provisioning" },
           { text: "Audit export and retention", link: "/operate/audit-export" },
+          { text: "Custom roles", link: "/operate/custom-roles" },
         ],
       },
       {

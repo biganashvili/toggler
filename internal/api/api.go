@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 
+	"github.com/biganashvili/toggler/internal/access"
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/auth"
@@ -66,22 +67,22 @@ func New(svc Services, logger *slog.Logger, secureCookie bool, extend ...func(*H
 	h.mux.Handle("PATCH /api/v1/users/{id}", h.requireAdmin(h.editUser))
 	h.mux.Handle("POST /api/v1/users/{id}/reset-password", h.requireAdmin(h.resetPassword))
 	h.mux.Handle("GET /api/v1/projects", h.requireUser(h.listProjects))
-	h.mux.Handle("POST /api/v1/projects", h.requireUser(h.createProject))
+	h.mux.Handle("POST /api/v1/projects", h.require(access.Manage, h.createProject))
 	h.mux.Handle("GET /api/v1/projects/{project}", h.requireUser(h.getProject))
-	h.mux.Handle("PATCH /api/v1/projects/{project}", h.requireUser(h.editProject))
+	h.mux.Handle("PATCH /api/v1/projects/{project}", h.require(access.Manage, h.editProject))
 	h.mux.Handle("POST /api/v1/projects/{project}/archive", h.requireAdmin(h.archiveProject))
 	h.mux.Handle("GET /api/v1/projects/{project}/environments", h.requireUser(h.listEnvironments))
-	h.mux.Handle("POST /api/v1/projects/{project}/environments", h.requireUser(h.createEnvironment))
-	h.mux.Handle("PATCH /api/v1/projects/{project}/environments/{env}", h.requireUser(h.editEnvironment))
+	h.mux.Handle("POST /api/v1/projects/{project}/environments", h.require(access.Manage, h.createEnvironment))
+	h.mux.Handle("PATCH /api/v1/projects/{project}/environments/{env}", h.require(access.Manage, h.editEnvironment))
 	h.mux.Handle("GET /api/v1/projects/{project}/flags", h.requireUser(h.listFlags))
-	h.mux.Handle("POST /api/v1/projects/{project}/flags", h.requireUser(h.createFlag))
+	h.mux.Handle("POST /api/v1/projects/{project}/flags", h.require(access.Manage, h.createFlag))
 	h.mux.Handle("GET /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.getFlag))
-	h.mux.Handle("PATCH /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.editFlag))
+	h.mux.Handle("PATCH /api/v1/projects/{project}/flags/{flag}", h.require(access.Manage, h.editFlag))
 	h.mux.Handle("GET /api/v1/projects/{project}/flags/{flag}/usage", h.requireUser(h.flagUsage))
-	h.mux.Handle("DELETE /api/v1/projects/{project}/flags/{flag}", h.requireUser(h.deleteFlag))
-	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/archive", h.requireUser(h.archiveFlag))
-	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/restore", h.requireUser(h.restoreFlag))
-	h.mux.Handle("PUT /api/v1/projects/{project}/flags/{flag}/values/{env}", h.requireUser(h.setValue))
+	h.mux.Handle("DELETE /api/v1/projects/{project}/flags/{flag}", h.require(access.Manage, h.deleteFlag))
+	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/archive", h.requireEverywhere(h.archiveFlag))
+	h.mux.Handle("POST /api/v1/projects/{project}/flags/{flag}/restore", h.requireEverywhere(h.restoreFlag))
+	h.mux.Handle("PUT /api/v1/projects/{project}/flags/{flag}/values/{env}", h.require(access.Edit, h.setValue))
 	h.mux.Handle("GET /api/v1/audit", h.requireUser(h.listAudit))
 	h.mux.Handle("GET /api/v1/change-requests", h.requireUser(h.listChangeRequests))
 	h.mux.Handle("GET /api/v1/change-requests/{id}", h.requireUser(h.getChangeRequest))

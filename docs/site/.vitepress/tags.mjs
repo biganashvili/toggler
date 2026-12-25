@@ -11,6 +11,7 @@ export const TAGS = {
   license: "License",
   sso: "Single sign-on",
   scim: "User provisioning (SCIM)",
+  roles: "Custom roles",
   sdk: "SDK endpoints",
   ofrep: "OFREP",
   health: "Health and metrics",
