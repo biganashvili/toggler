@@ -23,13 +23,12 @@ func (x *Host) HandleAdmin(pattern string, f http.HandlerFunc) {
 	x.handle(pattern, x.h.requireAdmin(f))
 }
 
-// HandleSignIn is HandlePublic for a sign-in, which goes on while the license
-// is read-only whatever its method: f must check Writable before it links or
-// creates anyone.
-func (x *Host) HandleSignIn(pattern string, f http.HandlerFunc) {
+// HandleUngatedWrite is HandlePublic for a write that must partly go on while
+// the license is read-only: logging in, and shutting people out. f must check
+// Writable before it does anything more.
+func (x *Host) HandleUngatedWrite(pattern string, f http.HandlerFunc) {
 	x.handle(pattern, f)
-	_, path, _ := strings.Cut(pattern, " ")
-	x.h.signInPaths[path] = true
+	x.h.ungatedWrites[pattern] = true
 }
 
 // handle adds a route given as "METHOD /path". requireLicense gates by path,
@@ -70,8 +69,8 @@ func (x *Host) AllowSignIn(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // Writable reports whether the license lets feature change things now. The
-// gate already refuses writes by method; this is for a GET or a sign-in that
-// would write.
+// gate already refuses writes by method; this is for a GET that would
+// write, and for HandleUngatedWrite.
 func (x *Host) Writable(ctx context.Context, feature license.Feature) (bool, error) {
 	cur, err := x.h.licenses.Current(ctx)
 	if err != nil || cur == nil {

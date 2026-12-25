@@ -327,12 +327,28 @@ func TestAUserDeletedThroughSCIMComesBackWithNothing(t *testing.T) {
 	wantOut(t, srv, ssoLogin(t, srv, p, verified("old", "boss@example.com")), "other_identity")
 }
 
-func TestSCIMOnlyReadsOnceTheLicenseIsReadOnly(t *testing.T) {
+func TestSCIMOnlyShutsPeopleOutOnceTheLicenseIsReadOnly(t *testing.T) {
 	srv, admin, c := withSCIM(t)
-	id := c.create(t, map[string]any{"userName": "dana@example.com"})
+	_, dana := newUser(t, srv, admin, "dana@example.com", "member")
+	id := c.find(t, `userName eq "dana@example.com"`)[0]
+	eve := c.create(t, map[string]any{"userName": "eve@example.com"})
 	mustInstall(t, srv, admin, aLicense(time.Now().Add(-40*day), license.SCIM))
 
 	wantStatus(t, c.do(t, "GET", scimUsers+"/"+id, nil), http.StatusOK)
-	wantProblem(t, c.patch(t, id, op("replace", "active", false)), http.StatusPaymentRequired)
+	wantProblem(t, c.do(t, "POST", scimUsers, map[string]any{"userName": "new@example.com"}), http.StatusPaymentRequired)
+	wantProblem(t, c.patch(t, id, op("replace", "userName", "d@example.com")), http.StatusPaymentRequired)
+	wantSCIMError(t, scimClient{srv, "ffp_wrong"}.do(t, "DELETE", scimUsers+"/"+eve, nil), http.StatusUnauthorized, "")
+
+	// Disabling works, and does nothing else on the side.
+	r := c.do(t, "PUT", scimUsers+"/"+id, map[string]any{"userName": "d@example.com", "active": false})
+	wantStatus(t, r, http.StatusOK)
+	if r.Body["active"] != false || r.Body["userName"] != "dana@example.com" {
+		t.Errorf("disabled = %s, want only active changed", r.Raw)
+	}
+	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/me", nil, dana), http.StatusUnauthorized)
+	wantStatus(t, c.patch(t, id, op("replace", "active", false)), http.StatusOK) // a retry
+	wantProblem(t, c.patch(t, id, op("replace", "active", true)), http.StatusPaymentRequired)
+	wantStatus(t, c.patch(t, eve, op("replace", "active", false)), http.StatusOK)
+	wantStatus(t, c.do(t, "DELETE", scimUsers+"/"+eve, nil), http.StatusNoContent)
 	wantProblem(t, call(t, srv.URL, "POST", "/api/v1/scim/token", nil, admin), http.StatusPaymentRequired)
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/auth"
+	"github.com/biganashvili/toggler/internal/license"
 	"github.com/google/uuid"
 )
 
@@ -47,12 +48,16 @@ func Extension(d app.Deps, host *api.Host) {
 	handle := func(method, path string, f func(*http.Request) (reply, error)) {
 		host.HandlePublic(method+" "+basePath+path, h.scim(f))
 	}
+	// Those who leave are shut out even once the license is read-only.
+	ungated := func(method, path string, f func(*http.Request) (reply, error)) {
+		host.HandleUngatedWrite(method+" "+basePath+path, h.scim(f))
+	}
 	handle("GET", "/Users", h.list)
 	handle("POST", "/Users", h.create)
 	handle("GET", "/Users/{id}", h.get)
-	handle("PUT", "/Users/{id}", h.replace)
-	handle("PATCH", "/Users/{id}", h.patch)
-	handle("DELETE", "/Users/{id}", h.remove)
+	ungated("PUT", "/Users/{id}", h.replace)
+	ungated("PATCH", "/Users/{id}", h.patch)
+	ungated("DELETE", "/Users/{id}", h.remove)
 	handle("GET", "/ServiceProviderConfig", h.config)
 	handle("GET", "/ResourceTypes", h.resourceTypes)
 	handle("GET", "/Schemas", h.schemas)
@@ -144,6 +149,8 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		conflict *apperr.ConflictError
 	)
 	switch {
+	case errors.Is(err, errReadOnly):
+		api.WriteProblem(w, http.StatusPaymentRequired, err.Error()) // as the license gate answers
 	case errors.As(err, &bad):
 		writeError(w, http.StatusBadRequest, bad.kind, bad.detail)
 	case errors.As(err, &field):
@@ -286,12 +293,36 @@ func (h *handler) replace(r *http.Request) (reply, error) {
 	if err := decode(r, &in); err != nil {
 		return reply{}, err
 	}
-	u, err := h.auth.EditProvisioned(r.Context(), provider, id, func(p *auth.Provisioning) error {
+	return h.edit(r, id, func(p *auth.Provisioning) error {
 		active := p.Active
 		*p = in.provisioning()
 		if in.Active == nil {
 			p.Active = active // silence must not let a disabled user back in
 		}
+		return nil
+	})
+}
+
+// errReadOnly is why an edit is refused once the license is read-only.
+var errReadOnly = errors.New("the license has expired: until a new one is installed, users can only be disabled or deleted")
+
+// edit makes a change to a user. Once the license is read-only, one that
+// disables them does only that, and any other is refused.
+func (h *handler) edit(r *http.Request, id uuid.UUID, change func(*auth.Provisioning) error) (reply, error) {
+	writable, err := h.host.Writable(r.Context(), license.SCIM)
+	if err != nil {
+		return reply{}, err
+	}
+	u, err := h.auth.EditProvisioned(r.Context(), provider, id, func(p *auth.Provisioning) error {
+		before := *p
+		if err := change(p); err != nil || writable || *p == before {
+			return err
+		}
+		if !before.Active || p.Active {
+			return errReadOnly
+		}
+		*p = before
+		p.Active = false
 		return nil
 	})
 	return h.answer(http.StatusOK, u, err)
@@ -306,8 +337,7 @@ func (h *handler) patch(r *http.Request) (reply, error) {
 	if err := decode(r, &in); err != nil {
 		return reply{}, err
 	}
-	u, err := h.auth.EditProvisioned(r.Context(), provider, id, in.apply)
-	return h.answer(http.StatusOK, u, err)
+	return h.edit(r, id, in.apply)
 }
 
 func (h *handler) remove(r *http.Request) (reply, error) {

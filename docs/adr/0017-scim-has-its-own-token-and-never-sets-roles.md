@@ -12,5 +12,5 @@ An identity provider manages users through SCIM v2 (#36). As in ADR-0015, the ac
 
 - The provider sees users it didn't create, so it can match them by email. It can disable any of them but the last enabled admin.
 - The provider is the source of truth for `active`: it can enable a user that an admin disabled by hand.
-- Once the license is read-only, the provider's changes answer 402, leavers included (ADR-0009). Admins must then disable them by hand, and the UI says so.
+- Once the license is read-only, the provider can still disable and delete users, and everything else answers 402. This is an exception to ADR-0009: an unpaid bill must not leave people who left with access. A request that disables a user and changes more does only the former.
 - Only users are supported, not groups. Attributes Toggler has no use for, such as names, are accepted and ignored.
