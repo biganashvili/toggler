@@ -1,0 +1,40 @@
+# One server copy, limited like the Helm chart's default, with Postgres and
+# the load generator beside it. run.sh drives it.
+name: toggler-loadtest
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: toggler
+      POSTGRES_PASSWORD: toggler
+      POSTGRES_DB: toggler
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toggler -d toggler"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  server:
+    build: ..
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://toggler:toggler@postgres:5432/toggler?sslmode=disable
+      PUBLIC_URL: http://localhost:8080
+    cpus: ${SERVER_CPUS:-2}
+    mem_limit: ${SERVER_MEMORY:-512m}
+    memswap_limit: ${SERVER_MEMORY:-512m} # no swap, as in Kubernetes
+    ulimits:
+      nofile: 1048576
+
+  loadtest:
+    build:
+      context: ..
+      dockerfile: loadtest/Dockerfile
+    profiles: [run]
+    # One address can only open as many connections as it has ports.
+    sysctls:
+      net.ipv4.ip_local_port_range: "1024 65000"
+    ulimits:
+      nofile: 1048576

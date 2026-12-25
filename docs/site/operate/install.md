@@ -30,7 +30,7 @@ docker run -d --name toggler -p 8080:8080 \
 
 ## Running several copies
 
-Point any number of copies at the same database. They need no other setup, and a change made through one reaches the rest within about a second.
+Point any number of copies at the same database. They need no other setup, and a change made through one reaches the rest within about a second. See [Capacity](/operate/capacity) for how much one copy handles.
 
 Each copy listens for changes on a long-lived Postgres connection. If you use a connection pooler such as PgBouncer, use session pooling: `LISTEN` doesn't work with transaction pooling.
 
@@ -53,6 +53,7 @@ Set these as environment variables. With the Helm chart, use the `env` value for
 | `EMERGENCY_WEBHOOK_SECRET` | none | Required with the URL |
 | `RECONCILE_INTERVAL` | `30s` | How often each copy double-checks that its flags are current |
 | `SSE_HEARTBEAT_INTERVAL` | `25s` | How often idle streams send a ping |
+| `GOMEMLIMIT` | 80% of the container's memory limit | How much memory Toggler tries to stay within, e.g. `400MiB` |
 | `LOG_LEVEL` | `info` | |
 | `METRICS_ENABLED` | `true` | Serves Prometheus metrics on `/metrics` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | Turns on tracing to an OTLP/HTTP collector, e.g. `http://otel-collector:4318` |

@@ -318,6 +318,7 @@ A fake server (in the main repository, shipped as a Docker image) controlled thr
 | `USAGE_RETENTION_DAYS` | `90` | |
 | `CHANGE_REQUEST_TTL` | `336h` | How long a change request waits for review before it expires (14 days) |
 | `CHANGE_REQUEST_EXPIRY_INTERVAL` | `1m` | How often pending requests past their expiry are moved to `expired` |
+| `GOMEMLIMIT` | 80% of the container's memory limit (cgroup), if it has one | Go's soft memory limit |
 | `LOG_LEVEL` | `info` | |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset → tracing off | Base URL of an OTLP/HTTP collector, e.g. `http://otel-collector:4318`; spans go to `<url>/v1/traces`. The other standard `OTEL_*` variables (`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_HEADERS`, …) apply |
 | `METRICS_ENABLED` | `true` | `false` makes `/metrics` a 404 |
@@ -333,6 +334,8 @@ A fake server (in the main repository, shipped as a Docker image) controlled thr
 
 ## 9. Open questions
 
-1. **Number of server-sent-events connections per copy:** target not decided yet. Needed before the M2 load test.
+None.
+
+Resolved 2026-12-25: 10,000 server-sent-events connections per copy, within the Helm chart's default memory limit. `loadtest/run.sh` measures it; results are in `docs/site/operate/capacity.md`.
 
 Resolved 2026-12-21: flag create and archive under protection (A7), turning protection off (A8), automatic apply on approval (A3).
