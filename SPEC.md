@@ -35,6 +35,7 @@ tenants(id, name, created_at)
 
 users(id, tenant_id, email UNIQUE per tenant, password_hash NULL,     -- argon2id (S5); NULL until set through a password link
       role TEXT CHECK (role IN ('admin','member')),
+      custom_role_id NULL,                        -- limits a member; references custom_roles
       created_at, disabled_at NULL)
 
 sessions(id_hash PK, user_id, created_at, expires_at, last_seen_at)
@@ -204,6 +205,7 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 | Change requests | `GET /change-requests?status=&project=&env=`, `GET /change-requests/{id}`, `POST /change-requests/{id}/approve` (applies automatically on the final required approval), `POST .../reject`, `POST .../cancel` (requester only) |
 | Usage | `GET /projects/{p}/flags/{f}/usage?days=30` |
 | Audit | `GET /audit?project=&env=&flag=&actor=&action=&from=&to=`, newest first, paged by cursor; any signed-in user. `flag` (a key; needs `project`) selects the events of every flag that had that key in the project, deleted ones included, for its history; `actor` matches `actor.display` (a user's email) in any case; `from` is inclusive, `to` exclusive (RFC 3339) |
+| Custom roles (paid) | `GET/POST /roles` `{name, grants: [{project, environment, permissions}]}`, `PUT/DELETE /roles/{id}` (409 while in use), `PUT /roles/{id}/users/{user}`; all admin only. `PATCH /users/{id}` with a `role` takes a custom role away |
 | Audit export (paid) | `GET /audit/export?format=csv\|json` with the filters of `GET /audit`, `GET/PUT/DELETE /audit/export/stream` `{url, secret}` (the secret is never returned), `GET/PUT/DELETE /audit/retention` `{days}` (30 to 3650); all admin only |
 | License | `GET /license` (any signed-in user: status `none`/`active`/`expiring`/`grace`/`expired`, the license, and each paid feature's access `locked`/`available`/`read_only`), `PUT /license` `{license}` (admin; 422 unless correctly signed; audited as `license.installed`). License file: `toggler-license-v1.<base64url JSON payload>.<base64url Ed25519 signature>`, payload `{id, licensee, issued_at, expires_at, features}` with features from `sso`, `scim`, `roles`, `audit_export` |
 | Single sign-on (paid) | `GET /sso` (public; what the login page offers), `GET/PUT/DELETE /sso/oidc` (admin; the client secret is never returned), `GET /sso/oidc/login` and `GET /sso/oidc/callback` (for browsers: they redirect, with `?sso_error=<reason>` to the login page on failure), `GET/PUT/DELETE /sso/saml` (admin), `GET /sso/saml/login`, `POST /sso/saml/acs` (likewise for browsers) |
@@ -219,6 +221,8 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 **Audit export (ADR-0018):** each event is queued in the transaction that records it and leaves the queue once delivered, so it is streamed at least once, in order. One server copy delivers at a time. A failing destination is retried after 2 seconds, doubling up to 5 minutes, for as long as it takes. Retention deletes events older than the policy at startup, when the policy changes and every hour, whether or not they were streamed. While the license is read-only nothing is deleted and events wait in the queue.
 
 **Permissions (free edition):** Admin can do everything. Member can manage flags and values, create and review change requests, and manage their own API tokens. Member **cannot** manage users, environment protection settings, SDK keys or the license.
+
+**Custom roles (ADR-0019):** a member may have one custom role, and then changes only what its grants allow, in the projects and environments they name (null: every one). `manage`: the project's name and environments, and creating, describing and deleting flags; creating a project needs it for every project. `edit`: values, or requesting them where protected. `review`: approving and rejecting. Archiving and restoring need `manage`, and `edit` in every environment of the project; reviewing that needs `review` in every protected one. Everything else answers 403. Reading is open to all. Enforcement never looks at the license.
 
 ## 6. Change request lifecycle (A3–A8)
 

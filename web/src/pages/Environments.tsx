@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { problemMessage, type Environment, type EnvironmentEdit } from "../api/client";
 import { approvals, SLUG_PATTERN } from "../components/text";
+import { can } from "../access";
 import { ErrorText, useSubmit } from "../load";
 import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
@@ -8,6 +9,7 @@ import { ordered, useProject } from "./Project";
 
 /** The project's environments: create, rename, reorder, and protection. */
 export function EnvironmentsPage() {
+  const { user } = useSession();
   const { project } = useProject();
   const envs = ordered(project);
   return (
@@ -21,7 +23,7 @@ export function EnvironmentsPage() {
           ))}
         </ul>
       )}
-      <CreateEnvironment envs={envs} />
+      {can(user, "manage", project.key) && <CreateEnvironment envs={envs} />}
     </>
   );
 }
@@ -47,6 +49,8 @@ function useEditEnvironment(env: Environment) {
 /** One environment; position is its 1-based place in the list. */
 function EnvironmentItem({ env, position, last }: { env: Environment; position: number; last: boolean }) {
   const { user } = useSession();
+  const { project } = useProject();
+  const mayManage = can(user, "manage", project.key);
   const { error, busy, edit } = useEditEnvironment(env);
   const [renaming, setRenaming] = useState(false);
 
@@ -72,14 +76,14 @@ function EnvironmentItem({ env, position, last }: { env: Environment; position: 
           <>
             <h2>{env.name}</h2>
             <code className="muted">{env.key}</code>
-            <button type="button" onClick={() => setRenaming(true)}>Rename</button>
+            {mayManage && <button type="button" onClick={() => setRenaming(true)}>Rename</button>}
           </>
         )}
         <span className="spacer" />
-        <button type="button" aria-label={`Move ${env.name} up`} disabled={position === 1 || busy} onClick={() => edit({ position: position - 1 })}>
+        <button type="button" aria-label={`Move ${env.name} up`} disabled={position === 1 || busy || !mayManage} onClick={() => edit({ position: position - 1 })}>
           Move up
         </button>
-        <button type="button" aria-label={`Move ${env.name} down`} disabled={last || busy} onClick={() => edit({ position: position + 1 })}>
+        <button type="button" aria-label={`Move ${env.name} down`} disabled={last || busy || !mayManage} onClick={() => edit({ position: position + 1 })}>
           Move down
         </button>
       </div>

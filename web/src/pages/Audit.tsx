@@ -20,6 +20,7 @@ const ACTIONS = [
   "flag.archived", "flag.created", "flag.deleted", "flag.restored", "flag.updated", "flag.value.updated",
   "license.installed",
   "project.archived", "project.created", "project.updated",
+  "role.created", "role.deleted", "role.updated",
   "scim_token.created", "scim_token.revoked",
   "sdk_key.created", "sdk_key.revoked", "sdk_key.rotated",
   "sso.oidc.removed", "sso.oidc.updated", "sso.saml.removed", "sso.saml.updated",

@@ -6,6 +6,7 @@ import { FlagPage } from "./pages/Flag";
 import { FlagsPage } from "./pages/Flags";
 import { LicenseBanner, LicensePage } from "./pages/License";
 import { EnvironmentsPage } from "./pages/Environments";
+import { RolesPage } from "./pages/Roles";
 import { SDKKeysPage } from "./pages/SDKKeys";
 import { TokensPage } from "./pages/Tokens";
 import { ChangePage, ChangesPage } from "./pages/Changes";
@@ -131,6 +132,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
           <NavLink to="/changes">Changes</NavLink>
           <NavLink to="/audit">Audit log</NavLink>
           {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
+          {user.role === "admin" && <NavLink to="/roles">Roles</NavLink>}
           {user.role === "admin" && <NavLink to="/sso">Single sign-on</NavLink>}
           {user.role === "admin" && <NavLink to="/provisioning">Provisioning</NavLink>}
           <NavLink to="/tokens">API tokens</NavLink>
@@ -154,7 +156,8 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
             <Route path="/audit" element={<AuditPage license={license.data} />} />
             <Route path="/audit/export" element={<AuditExportPage license={license.data} />} />
             <Route path="/changes/:id" element={<ChangePage />} />
-            <Route path="/users" element={<UsersPage />} />
+            <Route path="/users" element={<UsersPage license={license.data} />} />
+            <Route path="/roles" element={<RolesPage license={license.data} />} />
             <Route path="/sso" element={<SingleSignOnPage license={license.data} />} />
             <Route path="/provisioning" element={<ProvisioningPage license={license.data} />} />
             <Route path="/tokens" element={<TokensPage />} />

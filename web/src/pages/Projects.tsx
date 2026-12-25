@@ -2,12 +2,13 @@ import { type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { problemMessage } from "../api/client";
 import { SLUG_PATTERN } from "../components/text";
+import { can } from "../access";
 import { ErrorText, LoadMore, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
 
 /** Every project, a page at a time, and a form to create one. */
 export function ProjectsPage() {
-  const { api } = useSession();
+  const { api, user } = useSession();
   const list = usePaged((cursor) => api.GET("/api/v1/projects", { params: { query: { cursor } } }), [api]);
 
   return (
@@ -28,7 +29,7 @@ export function ProjectsPage() {
         </ul>
       )}
       <LoadMore list={list} />
-      <CreateProject />
+      {can(user, "manage") && <CreateProject />}
     </section>
   );
 }

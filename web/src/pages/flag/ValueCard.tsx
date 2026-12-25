@@ -3,6 +3,7 @@ import { problemMessage, type Environment, type Flag, type FlagValue } from "../
 import { isChangeRequest, type ChangeRequest } from "../../components/changes";
 import { approvals } from "../../components/text";
 import { parseValue, showValue, toText, ValueEditor } from "../../components/values";
+import { can } from "../../access";
 import { ErrorText, useSubmit } from "../../load";
 import { useSession } from "../../session";
 import { useProject } from "../Project";
@@ -20,7 +21,8 @@ export function ValueCard({ flag, env, onChanged, pending }: { flag: Flag; env: 
   const [comment, setComment] = useState("");
   const [notice, setNotice] = useState<Notice>();
   const { busy, submit } = useSubmit();
-  const archived = flag.archived_at !== null;
+  const mayEdit = can(user, "edit", project.key, env.key);
+  const locked = flag.archived_at !== null || !mayEdit;
   const parsed = parseValue(flag.type, draft);
   const dirty = draft !== toText(flag.type, base.value);
   // A value now in effect: it becomes the base, and the draft starts from it.
@@ -75,19 +77,20 @@ export function ValueCard({ flag, env, onChanged, pending }: { flag: Flag; env: 
           Protected: changes need {approvals(env.required_approvals)}.
         </p>
       )}
-      <ValueEditor type={flag.type} label="Value" text={draft} onText={setDraft} disabled={archived || busy} />
+      {!mayEdit && <p className="muted">Your role doesn't let you change this environment.</p>}
+      <ValueEditor type={flag.type} label="Value" text={draft} onText={setDraft} disabled={locked || busy} />
       {env.protected && (
         <label>
           Comment for reviewers
-          <input value={comment} onChange={(e) => setComment(e.target.value)} disabled={archived || busy} />
+          <input value={comment} onChange={(e) => setComment(e.target.value)} disabled={locked || busy} />
         </label>
       )}
       <div className="row">
-        <button type="button" onClick={() => void save()} disabled={archived || busy || !dirty || !parsed.ok}>
+        <button type="button" onClick={() => void save()} disabled={locked || busy || !dirty || !parsed.ok}>
           {env.protected ? "Request change" : "Save"}
         </button>
         {env.protected && user.role === "admin" && !overriding && (
-          <button type="button" className="danger" onClick={() => setOverriding(true)} disabled={archived || busy || !dirty || !parsed.ok}>
+          <button type="button" className="danger" onClick={() => setOverriding(true)} disabled={locked || busy || !dirty || !parsed.ok}>
             Emergency override…
           </button>
         )}

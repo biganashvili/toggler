@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/access"
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/tenants"
 	"github.com/google/uuid"
@@ -40,6 +41,7 @@ type User struct {
 	ID         uuid.UUID      `json:"id"`
 	Email      string         `json:"email"`
 	Role       string         `json:"role"`
+	CustomRole *access.Role   `json:"custom_role"` // limits what a member may change; nil for no limits
 	CreatedAt  time.Time      `json:"created_at"`
 	DisabledAt *time.Time     `json:"disabled_at"` // nil while the user may sign in
 	Tenant     tenants.Tenant `json:"tenant"`

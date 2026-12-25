@@ -187,9 +187,9 @@ func (s *Service) AuthenticateToken(ctx context.Context, plain string) (User, To
 		    AND api_tokens.revoked_at IS NULL
 		    AND (api_tokens.expires_at IS NULL OR api_tokens.expires_at > now())
 		    AND users.id = api_tokens.user_id AND users.disabled_at IS NULL
-		 RETURNING users.id, users.email, users.role, users.created_at, users.disabled_at,
+		 RETURNING `+userColumns("users")+`,
 		           api_tokens.id, api_tokens.name, api_tokens.prefix`,
-		tokenHash(plain), s.tenant.ID).Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &u.DisabledAt, &t.ID, &t.Name, &t.Prefix)
+		tokenHash(plain), s.tenant.ID).Scan(append(userFields(&u), &t.ID, &t.Name, &t.Prefix)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, Token{}, ErrBadToken
 	}

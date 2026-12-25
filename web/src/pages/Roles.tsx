@@ -1,0 +1,210 @@
+import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
+import type { Permission } from "../access";
+import { problemMessage, type LicenseState } from "../api/client";
+import type { components } from "../api/schema";
+import { ConfirmInline } from "../components/confirm";
+import { ProjectOptions, useAllProjects } from "../components/projects";
+import { ErrorText, useLoad, useSubmit } from "../load";
+import { useSession } from "../session";
+
+type Role = components["schemas"]["CustomRoleDetail"];
+type Grant = components["schemas"]["Grant"];
+
+const PERMISSIONS: { value: Permission; label: string }[] = [
+  { value: "manage", label: "Manage project" },
+  { value: "edit", label: "Change values" },
+  { value: "review", label: "Review changes" },
+];
+
+/** Admin only: custom roles, which limit what members can change (a paid feature). */
+export function RolesPage({ license }: { license?: LicenseState }) {
+  const { user } = useSession();
+  const access = license?.features.find((f) => f.feature === "roles")?.access;
+  return (
+    <div className="page">
+      <h1>Custom roles</h1>
+      {user.role !== "admin" ? (
+        <p>Only admins can manage roles.</p>
+      ) : access === "locked" ? (
+        <p>
+          Custom roles are a paid feature. <Link to="/license">Install a license</Link> that covers them to limit what members can change, by
+          project and environment. Users who already have one keep their limits; make them a member under <Link to="/users">Users</Link> to lift
+          them.
+        </p>
+      ) : (
+        access && <Roles readOnly={access === "read_only"} />
+      )}
+    </div>
+  );
+}
+
+function Roles({ readOnly }: { readOnly: boolean }) {
+  const { api } = useSession();
+  const roles = useLoad(() => api.GET("/api/v1/roles"), [api]);
+  const [editing, setEditing] = useState<string>(); // a role's id, or "new"
+  const saved = async () => {
+    setEditing(undefined);
+    await roles.reload();
+  };
+
+  return (
+    <>
+      <p className="muted">
+        A member with a custom role can see everything, but change only what the role allows. Give roles to people under{" "}
+        <Link to="/users">Users</Link>.
+      </p>
+      {readOnly && <p role="status">The license has expired: roles stay in force, but can't be changed or given to anyone.</p>}
+      <ErrorText error={roles.error} />
+      {roles.data?.items.length === 0 && <p>No custom roles yet.</p>}
+      {roles.data && roles.data.items.length > 0 && (
+        <ul className="plain" aria-label="Custom roles">
+          {roles.data.items.map((r) => (
+            <li key={r.id} className="card">
+              {editing === r.id ? (
+                <RoleForm role={r} onSaved={saved} onCancel={() => setEditing(undefined)} />
+              ) : (
+                <RoleSummary role={r} readOnly={readOnly} onEdit={() => setEditing(r.id)} onDeleted={roles.reload} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!readOnly &&
+        roles.data &&
+        (editing === "new" ? (
+          <div className="card">
+            <RoleForm onSaved={saved} onCancel={() => setEditing(undefined)} />
+          </div>
+        ) : (
+          <button type="button" onClick={() => setEditing("new")}>New role</button>
+        ))}
+    </>
+  );
+}
+
+/** A grant in words, such as "Change values in dev of shop". */
+function describe(g: Grant) {
+  const what = PERMISSIONS.filter((p) => g.permissions.includes(p.value)).map((p) => p.label).join(", ");
+  return `${what}: ${g.environment ?? "every environment"} of ${g.project ?? "every project"}`;
+}
+
+function RoleSummary({ role, readOnly, onEdit, onDeleted }: { role: Role; readOnly: boolean; onEdit: () => void; onDeleted: () => Promise<void> }) {
+  const { api } = useSession();
+  const { error, busy, submit } = useSubmit();
+  const [confirming, setConfirming] = useState(false);
+  const remove = () =>
+    submit(async () => {
+      const r = await api.DELETE("/api/v1/roles/{id}", { params: { path: { id: role.id } } });
+      if (!r.response.ok) return problemMessage(r.error);
+      await onDeleted();
+    });
+  return (
+    <>
+      <h2>{role.name}</h2>
+      <p className="muted">{role.users === 1 ? "1 user" : `${role.users} users`}</p>
+      {role.grants.length === 0 ? (
+        <p>Can only read.</p>
+      ) : (
+        <ul>
+          {role.grants.map((g, i) => (
+            <li key={i}>{describe(g)}</li>
+          ))}
+        </ul>
+      )}
+      {!readOnly && !confirming && (
+        <div className="row">
+          <button type="button" onClick={onEdit} aria-label={`Edit ${role.name}`}>Edit</button>
+          <button type="button" className="danger" onClick={() => setConfirming(true)} aria-label={`Delete ${role.name}`}>Delete</button>
+        </div>
+      )}
+      {confirming && (
+        <ConfirmInline label={`Confirm deleting ${role.name}`} confirm="Yes, delete" busy={busy} onConfirm={remove} onCancel={() => setConfirming(false)}>
+          Delete this role? Only a role nobody has can be deleted.
+        </ConfirmInline>
+      )}
+      <ErrorText error={error} />
+    </>
+  );
+}
+
+type Row = { id: number; project: string; environment: string; permissions: Permission[] };
+let nextRow = 0;
+const row = (g?: Grant): Row => ({ id: nextRow++, project: g?.project ?? "", environment: g?.environment ?? "", permissions: g?.permissions ?? ["edit"] });
+
+function RoleForm({ role, onSaved, onCancel }: { role?: Role; onSaved: () => Promise<void>; onCancel: () => void }) {
+  const { api } = useSession();
+  const projects = useAllProjects();
+  const { error, busy, submit } = useSubmit();
+  const [name, setName] = useState(role?.name ?? "");
+  const [rows, setRows] = useState<Row[]>(() => (role ? role.grants.map(row) : [row()]));
+  const change = (id: number, next: Partial<Row>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...next } : r)));
+
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const body = {
+      name: name.trim(),
+      grants: rows.map((r) => ({ project: r.project || null, environment: r.environment.trim() || null, permissions: r.permissions })),
+    };
+    void submit(async () => {
+      const r = role
+        ? await api.PUT("/api/v1/roles/{id}", { params: { path: { id: role.id } }, body })
+        : await api.POST("/api/v1/roles", { body });
+      if (!r.data) return problemMessage(r.error);
+      await onSaved();
+    });
+  };
+
+  return (
+    <form onSubmit={onSubmit} aria-label={role ? `Edit ${role.name}` : "New role"}>
+      <label>
+        Role name
+        <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} placeholder="e.g. Developer" autoComplete="off" />
+      </label>
+      {rows.map((r, i) => (
+        <fieldset key={r.id}>
+          <legend>Allow {i + 1}</legend>
+          <div className="row">
+            <label>
+              Project
+              <select value={r.project} onChange={(e) => change(r.id, { project: e.target.value })}>
+                <option value="">Every project</option>
+                {/* Shown even if it is archived or not loaded yet. */}
+                {r.project && !projects.data?.items.some((p) => p.key === r.project) && <option value={r.project}>{r.project}</option>}
+                <ProjectOptions projects={projects.data?.items} />
+              </select>
+            </label>
+            <label>
+              Environment key
+              <input value={r.environment} onChange={(e) => change(r.id, { environment: e.target.value })} placeholder="Every environment" autoComplete="off" />
+            </label>
+            {PERMISSIONS.map((p) => (
+              <label key={p.value} className="inline">
+                <input
+                  type="checkbox"
+                  checked={r.permissions.includes(p.value)}
+                  onChange={(e) =>
+                    change(r.id, { permissions: e.target.checked ? [...r.permissions, p.value] : r.permissions.filter((x) => x !== p.value) })
+                  }
+                />
+                {p.label}
+              </label>
+            ))}
+            <button type="button" onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))} aria-label={`Remove allow ${i + 1}`}>Remove</button>
+          </div>
+        </fieldset>
+      ))}
+      <button type="button" onClick={() => setRows((rs) => [...rs, row()])}>Allow more</button>
+      <p className="hint muted">
+        Whatever isn't allowed here is refused. Changing values in a protected environment makes a change request. Managing a project means its name and
+        environments, and creating, describing and deleting flags; it is always for every environment. A new flag gets its first value in every
+        environment. Archiving a flag also needs changing values in all of them.
+      </p>
+      <ErrorText error={error ?? projects.error} />
+      <div className="row">
+        <button type="submit" disabled={busy}>Save role</button>
+        <button type="button" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}

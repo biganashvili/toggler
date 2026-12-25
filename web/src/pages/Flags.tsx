@@ -3,13 +3,14 @@ import { Link } from "react-router";
 import { problemMessage, type Flag } from "../api/client";
 import { DEFAULT_STALE_DAYS, isStale, StaleBadge } from "../components/usage";
 import { parseValue, showValue, toText, ValueEditor, type FlagType } from "../components/values";
+import { can } from "../access";
 import { ErrorText, LoadMore, usePaged, useSubmit } from "../load";
 import { useSession } from "../session";
 import { ordered, useProject } from "./Project";
 
 /** The project's flags with a value column per environment, searchable. */
 export function FlagsPage() {
-  const { api } = useSession();
+  const { api, user } = useSession();
   const { project } = useProject();
   const envs = ordered(project);
   const [search, setSearch] = useState("");
@@ -106,7 +107,7 @@ export function FlagsPage() {
           Flags need an environment to hold their values. <Link to={`/projects/${project.key}/environments`}>Create an environment</Link> first.
         </p>
       )}
-      {!archived && envs.length > 0 && <CreateFlag onCreated={(f) => list.add(f, (a, b) => a.key.localeCompare(b.key))} />}
+      {!archived && envs.length > 0 && can(user, "manage", project.key) && <CreateFlag onCreated={(f) => list.add(f, (a, b) => a.key.localeCompare(b.key))} />}
     </>
   );
 }

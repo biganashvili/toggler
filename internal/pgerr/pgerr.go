@@ -14,3 +14,10 @@ func IsUniqueViolation(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23505"
 }
+
+// IsForeignKeyViolation reports whether err is a foreign key violation
+// (SQLSTATE 23503), such as deleting a row that others refer to.
+func IsForeignKeyViolation(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23503"
+}

@@ -56,6 +56,17 @@ func (h *Handler) reviewChangeRequest(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
+	if currentUser(r).CustomRole != nil {
+		// What a request is for never changes, so reading it first is safe.
+		cr, err := h.flags.GetChangeRequest(r.Context(), id)
+		if err == nil {
+			err = h.mayReview(r, cr)
+		}
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+	}
 	comment, ok := h.optionalComment(w, r)
 	if !ok {
 		return

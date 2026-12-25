@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
+	"github.com/biganashvili/toggler/internal/access"
 	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/audit"
 	"github.com/biganashvili/toggler/internal/paging"
@@ -44,11 +46,21 @@ const userEditLockKey int64 = 0x746f67676c6503
 // Callers must not reveal which.
 var ErrBadLink = apperr.BadRequest("this password link is not valid; ask an admin for a new one")
 
-const userColumns = `id, email, role, created_at, disabled_at`
+// userColumns are what scanUser reads, from the users table or its alias.
+func userColumns(users string) string {
+	return strings.ReplaceAll(`u.id, u.email, u.role, u.created_at, u.disabled_at,
+		(SELECT jsonb_build_object('id', cr.id, 'name', cr.name, 'grants', cr.grants)
+		   FROM custom_roles cr WHERE cr.id = u.custom_role_id)`, "u.", users+".")
+}
+
+// userFields are where userColumns are scanned to.
+func userFields(u *User) []any {
+	return []any{&u.ID, &u.Email, &u.Role, &u.CreatedAt, &u.DisabledAt, &u.CustomRole}
+}
 
 func (s *Service) scanUser(row pgx.CollectableRow) (User, error) {
 	u := User{Tenant: s.tenant}
-	err := row.Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &u.DisabledAt)
+	err := row.Scan(userFields(&u)...)
 	return u, err
 }
 
@@ -59,7 +71,7 @@ func (s *Service) ListUsers(ctx context.Context, q paging.Query) (paging.Page[Us
 		return paging.Page[User]{}, err
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT `+userColumns+` FROM users WHERE tenant_id = $1 AND email > $2 ORDER BY email LIMIT $3`,
+		`SELECT `+userColumns("users")+` FROM users WHERE tenant_id = $1 AND email > $2 ORDER BY email LIMIT $3`,
 		s.tenant.ID, after, q.Limit+1)
 	if err != nil {
 		return paging.Page[User]{}, apperr.Wrap("listing users", err)
@@ -106,15 +118,16 @@ func (s *Service) CreateUser(ctx context.Context, by audit.Actor, email, role st
 	return nu, nil
 }
 
-// EditUser changes a user's role or disables or enables them. Disabling ends
-// their sessions. The last enabled admin can't be demoted or disabled.
+// EditUser changes a user's role or disables or enables them. Setting a role
+// removes any custom one, which works without a license. Disabling ends their
+// sessions. The last enabled admin can't be demoted or disabled.
 func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e UserEdit) (User, error) {
 	if e.Role != nil {
 		if err := validRole(*e.Role); err != nil {
 			return User{}, err
 		}
 	}
-	change := userChange{Role: e.Role}
+	change := userChange{Role: e.Role, NoCustomRole: e.Role != nil}
 	if e.Disabled != nil {
 		active := !*e.Disabled
 		change.Active = &active
@@ -129,6 +142,26 @@ func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e 
 		return User{}, apperr.Wrap("editing user", err)
 	}
 	return u, nil
+}
+
+// SetCustomRole makes a user a member limited to a custom role.
+func (s *Service) SetCustomRole(ctx context.Context, by audit.Actor, id, roleID uuid.UUID) (User, error) {
+	var u User
+	err := s.changeUsers(ctx, func(tx pgx.Tx) error {
+		var role access.Role
+		err := tx.QueryRow(ctx, `SELECT id, name, grants FROM custom_roles WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
+			s.tenant.ID, roleID).Scan(&role.ID, &role.Name, &role.Grants)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.NotFound("role")
+		}
+		if err != nil {
+			return err
+		}
+		member := RoleMember
+		u, err = s.editUser(ctx, tx, by, id, userChange{Role: &member, CustomRole: &role})
+		return err
+	})
+	return u, apperr.Wrap("setting a user's role", err)
 }
 
 // changeUsers runs f in a transaction that takes turns with every other
@@ -150,9 +183,11 @@ func (s *Service) changeUsers(ctx context.Context, f func(pgx.Tx) error) error {
 
 // userChange is what editUser changes; nil leaves a field as it is.
 type userChange struct {
-	Email  *string
-	Role   *string
-	Active *bool
+	Email        *string
+	Role         *string
+	Active       *bool
+	CustomRole   *access.Role
+	NoCustomRole bool // removes it
 }
 
 // editUser changes a user. Disabling ends their sessions. The last enabled
@@ -171,6 +206,12 @@ func (s *Service) editUser(ctx context.Context, tx pgx.Tx, by audit.Actor, id uu
 	if e.Role != nil {
 		u.Role = *e.Role
 	}
+	if e.CustomRole != nil {
+		u.CustomRole = e.CustomRole
+	}
+	if e.NoCustomRole || u.Role == RoleAdmin {
+		u.CustomRole = nil
+	}
 	if e.Active != nil && *e.Active == before.disabled() {
 		u.DisabledAt = nil
 		if !*e.Active {
@@ -178,7 +219,7 @@ func (s *Service) editUser(ctx context.Context, tx pgx.Tx, by audit.Actor, id uu
 			u.DisabledAt = &now
 		}
 	}
-	if u.Email == before.Email && u.Role == before.Role && u.disabled() == before.disabled() {
+	if u.Email == before.Email && u.Role == before.Role && sameRole(u.CustomRole, before.CustomRole) && u.disabled() == before.disabled() {
 		return u, nil
 	}
 	if before.isActiveAdmin() && !u.isActiveAdmin() {
@@ -186,8 +227,8 @@ func (s *Service) editUser(ctx context.Context, tx pgx.Tx, by audit.Actor, id uu
 			return User{}, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET email = $2, role = $3, disabled_at = $4 WHERE id = $1`,
-		u.ID, u.Email, u.Role, u.DisabledAt); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET email = $2, role = $3, disabled_at = $4, custom_role_id = $5 WHERE id = $1`,
+		u.ID, u.Email, u.Role, u.DisabledAt, roleID(u.CustomRole)); err != nil {
 		return User{}, err
 	}
 	if u.disabled() {
@@ -207,6 +248,9 @@ func (s *Service) editUser(ctx context.Context, tx pgx.Tx, by audit.Actor, id uu
 	is := map[string]any{"role": u.Role, "disabled": u.disabled()}
 	if u.Email != before.Email {
 		was["email"], is["email"] = before.Email, u.Email
+	}
+	if !sameRole(u.CustomRole, before.CustomRole) {
+		was["custom_role"], is["custom_role"] = roleName(before.CustomRole), roleName(u.CustomRole)
 	}
 	ev.Before, ev.After = was, is
 	return u, audit.Record(ctx, tx, s.tenant.ID, by, ev)
@@ -314,7 +358,7 @@ func (s *Service) newLink(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (Pas
 // lockUser reads and locks a user of this tenant.
 func (s *Service) lockUser(ctx context.Context, tx pgx.Tx, id uuid.UUID) (User, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT `+userColumns+` FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, s.tenant.ID, id)
+		`SELECT `+userColumns("users")+` FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, s.tenant.ID, id)
 	if err != nil {
 		return User{}, err
 	}
@@ -344,6 +388,24 @@ func (s *Service) ensureAnotherActiveAdmin(ctx context.Context, tx pgx.Tx, chang
 		}
 	}
 	return apperr.Conflict("this is the last enabled admin; make another user an admin first")
+}
+
+func roleID(r *access.Role) *uuid.UUID {
+	if r == nil {
+		return nil
+	}
+	return &r.ID
+}
+
+func roleName(r *access.Role) *string {
+	if r == nil {
+		return nil
+	}
+	return &r.Name
+}
+
+func sameRole(a, b *access.Role) bool {
+	return a == b || a != nil && b != nil && a.ID == b.ID
 }
 
 func (u User) disabled() bool      { return u.DisabledAt != nil }

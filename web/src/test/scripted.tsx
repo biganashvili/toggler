@@ -87,7 +87,7 @@ let seq = 0;
 const id = () => `0190c3c0-0000-7000-8000-${String(++seq).padStart(12, "0")}`;
 
 export const admin: User = {
-  id: id(), email: "admin@example.com", role: "admin", created_at: T0, disabled_at: null,
+  id: id(), email: "admin@example.com", role: "admin", custom_role: null, created_at: T0, disabled_at: null,
   tenant: { id: id(), name: "default" },
 };
 export const member: User = { ...admin, id: id(), email: "member@example.com", role: "member" };

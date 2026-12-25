@@ -67,7 +67,7 @@ func (s *Service) ExternalLogin(ctx context.Context, id ExternalIdentity, mayLin
 // pgx.ErrNoRows. The lock waits for a disable in progress.
 func (s *Service) linkedUser(ctx context.Context, tx pgx.Tx, id ExternalIdentity) (User, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT u.id, u.email, u.role, u.created_at, u.disabled_at
+		`SELECT `+userColumns("u")+`
 		   FROM user_identities i JOIN users u ON u.id = i.user_id
 		  WHERE i.tenant_id = $1 AND i.issuer = $2 AND i.subject = $3
 		    FOR UPDATE OF u`, s.tenant.ID, id.Issuer, id.Subject)
@@ -111,7 +111,7 @@ func (s *Service) link(ctx context.Context, tx pgx.Tx, id ExternalIdentity, mayL
 		}
 	}
 	rows, err := tx.Query(ctx,
-		`SELECT `+userColumns+` FROM users WHERE tenant_id = $1 AND email = $2 FOR UPDATE`, s.tenant.ID, email)
+		`SELECT `+userColumns("users")+` FROM users WHERE tenant_id = $1 AND email = $2 FOR UPDATE`, s.tenant.ID, email)
 	if err != nil {
 		return User{}, err
 	}

@@ -48,6 +48,8 @@ To replace an SDK key without downtime, **rotate** it: you get a new key, and th
 | Manage users, SDK keys and environment protection | Yes | No |
 | Override approvals in an emergency | Yes | No |
 
+With a license, admins can also limit members to some projects and environments with [custom roles](/operate/custom-roles).
+
 Toggler doesn't send email. When an admin adds a user or resets a password, they get a one-time link to pass on. It works for 72 hours by default.
 
 ## Approvals

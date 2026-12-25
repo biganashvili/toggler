@@ -40,14 +40,13 @@ type Session struct {
 func (s *Service) Login(ctx context.Context, email, password string) (User, Session, error) {
 	email = CanonicalEmail(email)
 	var (
-		u        = User{Tenant: s.tenant}
-		hash     *string // nil until the user sets a password
-		disabled *time.Time
+		u    = User{Tenant: s.tenant}
+		hash *string // nil until the user sets a password
 	)
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, email, role, created_at, password_hash, disabled_at
+		`SELECT `+userColumns("users")+`, password_hash
 		   FROM users WHERE tenant_id = $1 AND email = $2`, s.tenant.ID, email).
-		Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &hash, &disabled)
+		Scan(append(userFields(&u), &hash)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		_, _ = checkPassword(ctx, dummyHash, password)
 		return User{}, Session{}, ErrBadCredentials
@@ -63,7 +62,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, Sess
 	if err != nil {
 		return User{}, Session{}, fmt.Errorf("checking password: %w", err)
 	}
-	if !ok || disabled != nil {
+	if !ok || u.disabled() {
 		return User{}, Session{}, ErrBadCredentials
 	}
 
@@ -109,8 +108,8 @@ func (s *Service) Authenticate(ctx context.Context, token string) (User, error) 
 		   FROM users
 		  WHERE sessions.id_hash = $1 AND sessions.expires_at > now()
 		    AND users.id = sessions.user_id AND users.disabled_at IS NULL AND users.tenant_id = $2
-		 RETURNING users.id, users.email, users.role, users.created_at, users.disabled_at`,
-		tokenHash(token), s.tenant.ID).Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &u.DisabledAt)
+		 RETURNING `+userColumns("users"),
+		tokenHash(token), s.tenant.ID).Scan(userFields(&u)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoSession
 	}

@@ -158,6 +158,20 @@ func markExercised(operation string) {
 	contract.exercised[operation] = true
 }
 
+// Writes lists the documented operations that aren't reads, such as
+// "POST /api/v1/projects".
+func Writes() []string {
+	var out []string
+	for p := contract.model.Paths.PathItems.First(); p != nil; p = p.Next() {
+		for op := p.Value().GetOperations().First(); op != nil; op = op.Next() {
+			if op.Key() != "get" {
+				out = append(out, strings.ToUpper(op.Key())+" "+p.Key())
+			}
+		}
+	}
+	return out
+}
+
 // unexercised lists documented operations no test called through Client.
 func unexercised() []string {
 	contract.mu.Lock()
