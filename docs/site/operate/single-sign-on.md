@@ -33,7 +33,7 @@ Toggler doesn't fetch new metadata by itself. The settings show when the provide
 | Login through the provider | Result |
 |---|---|
 | First time, and a user has the same email | They log in as that user and keep the role |
-| First time, and no user has the email | A new user is created as a **member** |
+| First time, and no user has the email | A new user is created as a **member**, with the [default role](/operate/custom-roles#new-users) if you set one |
 | Any later time | The same user, even if their email at the provider has changed |
 | The provider hasn't verified the email, on the first login | Refused |
 | The user is disabled in Toggler | Refused |

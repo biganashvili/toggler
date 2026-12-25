@@ -81,7 +81,7 @@ func (s *Service) GetProvisioned(ctx context.Context, id uuid.UUID) (Provisioned
 	return u, apperr.Wrap("reading a provisioned user", err)
 }
 
-// Provision creates a user, always as a member, with no password: they log
+// Provision creates a user, always as a member with the default role, and no password: they log
 // in through single sign-on, or an admin gives them a password link. One
 // the provider had deleted comes back, as bare as a new user.
 func (s *Service) Provision(ctx context.Context, by audit.Actor, p Provisioning) (ProvisionedUser, error) {
@@ -94,14 +94,22 @@ func (s *Service) Provision(ctx context.Context, by audit.Actor, p Provisioning)
 		if err := s.ensureProvisionedFree(ctx, tx, uuid.Nil, p); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx,
-			`SELECT u.id FROM users u JOIN provisioned_users p ON p.user_id = u.id
-			  WHERE u.tenant_id = $1 AND u.email = $2 AND p.deleted_at IS NOT NULL`, s.tenant.ID, p.Email).Scan(&id)
+		role, err := s.defaultRole(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var limited bool
+		err = tx.QueryRow(ctx,
+			`SELECT u.id, u.custom_role_id IS NOT NULL FROM users u JOIN provisioned_users p ON p.user_id = u.id
+			  WHERE u.tenant_id = $1 AND u.email = $2 AND p.deleted_at IS NOT NULL`, s.tenant.ID, p.Email).Scan(&id, &limited)
 		if err == nil {
 			if err := saveProvisioned(ctx, tx, s.tenant.ID, id, p); err != nil {
 				return err
 			}
-			_, err := s.editUser(ctx, tx, by, id, userChange{Active: &p.Active})
+			if limited {
+				role = nil // they keep the one they had
+			}
+			_, err := s.editUser(ctx, tx, by, id, userChange{Active: &p.Active, CustomRole: role})
 			return err
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -109,16 +117,17 @@ func (s *Service) Provision(ctx context.Context, by audit.Actor, p Provisioning)
 		}
 		id = uuid.Must(uuid.NewV7())
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO users (id, tenant_id, email, role, disabled_at) VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN NULL ELSE now() END)`,
-			id, s.tenant.ID, p.Email, RoleMember, p.Active); err != nil {
+			`INSERT INTO users (id, tenant_id, email, role, disabled_at, custom_role_id) VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN NULL ELSE now() END, $6)`,
+			id, s.tenant.ID, p.Email, RoleMember, p.Active, roleID(role)); err != nil {
 			return err
 		}
 		if err := saveProvisioned(ctx, tx, s.tenant.ID, id, p); err != nil {
 			return err
 		}
+		after := createdAs(p.Email, role)
+		after["disabled"] = !p.Active
 		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
-			Action: "user.created", TargetType: "user", TargetID: id,
-			After: map[string]any{"email": p.Email, "role": RoleMember, "disabled": !p.Active},
+			Action: "user.created", TargetType: "user", TargetID: id, After: after,
 		})
 	})
 	if err != nil {

@@ -70,6 +70,9 @@ function Roles({ readOnly }: { readOnly: boolean }) {
           ))}
         </ul>
       )}
+      {roles.data && (roles.data.items.length > 0 || roles.data.default_role_id) && (
+        <DefaultRole roles={roles.data.items} current={roles.data.default_role_id} readOnly={readOnly} onChanged={roles.reload} />
+      )}
       {!readOnly &&
         roles.data &&
         (editing === "new" ? (
@@ -80,6 +83,38 @@ function Roles({ readOnly }: { readOnly: boolean }) {
           <button type="button" onClick={() => setEditing("new")}>New role</button>
         ))}
     </>
+  );
+}
+
+/** The role of users who arrive by themselves, through the identity provider. */
+function DefaultRole({ roles, current, readOnly, onChanged }: { roles: Role[]; current: string | null; readOnly: boolean; onChanged: () => Promise<void> }) {
+  const { api } = useSession();
+  const { error, busy, submit } = useSubmit();
+  const set = (id: string) =>
+    submit(async () => {
+      const r = await api.PUT("/api/v1/roles/default", { body: { role_id: id || null } });
+      if (!r.data) return problemMessage(r.error);
+      await onChanged();
+    });
+  return (
+    <section className="card" aria-label="New users">
+      <label>
+        Role for new users
+        <select value={current ?? ""} onChange={(e) => void set(e.target.value)} disabled={readOnly || busy}>
+          <option value="">Member, without limits</option>
+          {roles.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="hint muted">
+        For people who arrive through single sign-on or provisioning from now on. Users who are already here keep their role, and you choose one for
+        users you add yourself.
+      </p>
+      <ErrorText error={error} />
+    </section>
   );
 }
 

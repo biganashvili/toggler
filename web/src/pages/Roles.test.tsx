@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { aFlag, anEnv, aProject, admin, json, member, noLicense, problem, renderApp, scripted, signedIn, type User } from "../test/scripted";
@@ -16,7 +16,7 @@ const licensed = (access: "available" | "read_only" = "available", user: User = 
   ...signedIn(user),
   "GET /api/v1/license": () =>
     json(200, "LicenseState", { ...noLicense(), features: noLicense().features.map((f) => (f.feature === "roles" ? { ...f, access } : f)) }),
-  "GET /api/v1/roles": () => json(200, "CustomRoleList", { items: [role] }),
+  "GET /api/v1/roles": () => json(200, "CustomRoleList", { items: [role], default_role_id: null }),
   "GET /api/v1/projects": () => json(200, "ProjectPage", { items: [aProject()], next_cursor: null }),
 });
 
@@ -54,6 +54,26 @@ it("edits a role, and shows why one in use isn't deleted", async () => {
   expect(s.callsTo("PUT /api/v1/roles/:id")[0]!.body).toEqual({ name: "Developer", grants: [role.grants[0]] });
   await userEvent.click(screen.getByRole("button", { name: "Yes, delete" }));
   expect(await screen.findByText("users still have this role")).toBeTruthy();
+});
+
+it("sets the role new users get", async () => {
+  const s = scripted({
+    ...licensed(),
+    "GET /api/v1/roles": [
+      () => json(200, "CustomRoleList", { items: [role], default_role_id: null }),
+      () => json(200, "CustomRoleList", { items: [role], default_role_id: role.id }),
+      () => json(200, "CustomRoleList", { items: [role], default_role_id: null }),
+    ],
+    "PUT /api/v1/roles/default": () => json(200, "CustomRoleList", { items: [role], default_role_id: role.id }),
+  });
+  renderApp(s.api, "/roles");
+  const select = async () => (await screen.findByLabelText("Role for new users")) as HTMLSelectElement;
+  await userEvent.selectOptions(await select(), "Developer");
+  await waitFor(async () => expect((await select()).value).toBe(role.id));
+  await userEvent.selectOptions(await select(), "Member, without limits");
+  await waitFor(async () => expect((await select()).value).toBe(""));
+  expect(s.callsTo("PUT /api/v1/roles/default").map((c) => c.body)).toEqual([{ role_id: role.id }, { role_id: null }]);
+  expect(s.unexpected).toEqual([]);
 });
 
 it("gives a user a custom role on the users page, and takes it away without a license", async () => {
