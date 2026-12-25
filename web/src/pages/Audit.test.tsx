@@ -1,7 +1,7 @@
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import { anEvent, aProject, json, member, renderApp, scripted, signedIn, type AuditEvent } from "../test/scripted";
+import { anEvent, aProject, json, member, noLicense, renderApp, scripted, signedIn, type AuditEvent } from "../test/scripted";
 
 afterEach(cleanup);
 
@@ -120,4 +120,25 @@ it("loads more a page at a time", async () => {
 it("is linked in the header for everyone", async () => {
   auditPage({ "GET /api/v1/audit": () => page([]) });
   expect((await screen.findByRole("link", { name: "Audit log" })).getAttribute("href")).toBe("/audit");
+});
+
+it("offers admins with a license a download of what the filters show", async () => {
+  const licensed = {
+    ...signedIn(),
+    "GET /api/v1/license": () =>
+      json(200, "LicenseState", { ...noLicense(), features: [{ feature: "audit_export", access: "read_only" }] }),
+  };
+  auditPage({ ...licensed, "GET /api/v1/audit": () => page([]) }, "/audit?project=shop&action=flag.created");
+  expect((await screen.findByRole("link", { name: "Download CSV" })).getAttribute("href")).toBe("/api/v1/audit/export?format=csv&project=shop&action=flag.created");
+  expect(screen.getByRole("link", { name: "Download JSON" }).getAttribute("href")).toMatch(/format=json&project=shop/);
+  cleanup();
+
+  auditPage({ ...signedIn(), "GET /api/v1/audit": () => page([]) });
+  expect((await screen.findByRole("link", { name: "Export and retention" })).getAttribute("href")).toBe("/audit/export");
+  expect(screen.queryByRole("link", { name: "Download CSV" })).toBeNull();
+  cleanup();
+
+  auditPage({ "GET /api/v1/audit": () => page([]) }); // a member
+  await screen.findByText("Nothing has been recorded yet.");
+  expect(screen.queryByRole("link", { name: "Export and retention" })).toBeNull();
 });

@@ -10,6 +10,7 @@ import { SDKKeysPage } from "./pages/SDKKeys";
 import { TokensPage } from "./pages/Tokens";
 import { ChangePage, ChangesPage } from "./pages/Changes";
 import { AuditPage } from "./pages/Audit";
+import { AuditExportPage } from "./pages/AuditExport";
 import { ProvisioningPage } from "./pages/Provisioning";
 import { SingleSignOnPage } from "./pages/SingleSignOn";
 import { UsersPage } from "./pages/Users";
@@ -150,7 +151,8 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
               <Route path="flags/:flag" element={<FlagPage />} />
             </Route>
             <Route path="/changes" element={<ChangesPage />} />
-            <Route path="/audit" element={<AuditPage />} />
+            <Route path="/audit" element={<AuditPage license={license.data} />} />
+            <Route path="/audit/export" element={<AuditExportPage license={license.data} />} />
             <Route path="/changes/:id" element={<ChangePage />} />
             <Route path="/users" element={<UsersPage />} />
             <Route path="/sso" element={<SingleSignOnPage license={license.data} />} />

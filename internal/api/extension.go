@@ -56,6 +56,10 @@ func (x *Host) Done(w http.ResponseWriter, r *http.Request, err error) { x.h.don
 // Actor is who is making the request, for the audit log.
 func (x *Host) Actor(r *http.Request) audit.Actor { return actor(r) }
 
+// AuditQuery reads the filters GET /audit takes, so an export selects what
+// the log shows.
+func (x *Host) AuditQuery(r *http.Request) (audit.Query, error) { return auditQuery(r) }
+
 // StartSession gives the browser the session's cookie.
 func (x *Host) StartSession(w http.ResponseWriter, sess auth.Session) { x.h.setSession(w, sess) }
 
@@ -70,7 +74,7 @@ func (x *Host) AllowSignIn(w http.ResponseWriter, r *http.Request) bool {
 
 // Writable reports whether the license lets feature change things now. The
 // gate already refuses writes by method; this is for a GET that would
-// write, and for HandleUngatedWrite.
+// write, for HandleUngatedWrite, and for work in the background.
 func (x *Host) Writable(ctx context.Context, feature license.Feature) (bool, error) {
 	cur, err := x.h.licenses.Current(ctx)
 	if err != nil || cur == nil {

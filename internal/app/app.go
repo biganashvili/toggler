@@ -173,6 +173,9 @@ type Deps struct {
 	Auth      *auth.Service
 	PublicURL *url.URL
 	Logger    *slog.Logger
+	// Background adds work to run from when the server has started until the
+	// context it gets ends.
+	Background func(func(context.Context))
 }
 
 // startWithRetry runs startup until it succeeds or ctx ends, so a database
@@ -202,12 +205,16 @@ func (s *server) startWithRetry(ctx context.Context) {
 }
 
 // runBackground starts the work that goes on until ctx ends: following
-// changes, writing usage, deleting old usage and expiring change requests.
+// changes, writing usage, deleting old usage, expiring change requests and
+// what the extensions do.
 func (s *server) runBackground(ctx context.Context, h *handlers) {
 	go h.changes.Run(ctx)
 	go s.usage.Run(ctx)
 	go usage.Retain(ctx, s.pool, s.cfg.UsageRetentionDays, s.logger)
 	go h.flags.ExpireRequestsEvery(ctx, s.cfg.ChangeRequestSweep, s.logger)
+	for _, work := range h.background {
+		go work(ctx)
+	}
 }
 
 // handlers are the parts of the server that need startup to have finished.
@@ -216,6 +223,8 @@ type handlers struct {
 	sdk     http.Handler // /sdk/v1 and /ofrep/v1
 	changes *propagate.Listener
 	flags   *flags.Service
+
+	background []func(context.Context) // the extensions'
 }
 
 // startup does the work that must finish before the server is fully started,
@@ -272,17 +281,19 @@ func (s *server) startup(ctx context.Context) (*handlers, error) {
 		// get it: a license problem can't affect flag serving (ADR-0009).
 		Licenses: license.NewStore(pool, tenant),
 	}
-	deps := Deps{Pool: pool, Tenant: tenant, Auth: svc.Auth, PublicURL: cfg.PublicURL, Logger: logger}
+	h := &handlers{flags: svc.Flags}
+	deps := Deps{
+		Pool: pool, Tenant: tenant, Auth: svc.Auth, PublicURL: cfg.PublicURL, Logger: logger,
+		Background: func(work func(context.Context)) { h.background = append(h.background, work) },
+	}
 	var extend []func(*api.Host)
 	for _, add := range s.extensions {
 		extend = append(extend, func(host *api.Host) { add(deps, host) })
 	}
-	return &handlers{
-		api:     api.New(svc, logger, cfg.SecureCookies(), extend...),
-		sdk:     sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, s.stopStreams, s.usage, s.metrics),
-		changes: propagate.New(pool, store, logger, cfg.ReconcileInterval, s.metrics),
-		flags:   svc.Flags,
-	}, nil
+	h.api = api.New(svc, logger, cfg.SecureCookies(), extend...)
+	h.sdk = sdk.New(store, api.WriteProblem, cfg.SSEHeartbeatInterval, s.stopStreams, s.usage, s.metrics)
+	h.changes = propagate.New(pool, store, logger, cfg.ReconcileInterval, s.metrics)
+	return h, nil
 }
 
 // routes serves /healthz at once, and /api/v1, /sdk/v1 and /ofrep/v1 once

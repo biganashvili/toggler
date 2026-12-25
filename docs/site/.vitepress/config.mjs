@@ -45,6 +45,7 @@ export default defineConfig({
           { text: "Upgrade and back up", link: "/operate/upgrade-backup" },
           { text: "Single sign-on", link: "/operate/single-sign-on" },
           { text: "User provisioning", link: "/operate/user-provisioning" },
+          { text: "Audit export and retention", link: "/operate/audit-export" },
         ],
       },
       {

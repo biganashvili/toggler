@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import type { AuditEvent } from "../api/client";
+import type { AuditEvent, LicenseState } from "../api/client";
 import { BeforeAfter } from "../components/changes";
 import { ErrorText, LoadMore, usePaged } from "../load";
 import { useSession } from "../session";
@@ -13,6 +13,7 @@ import { ProjectOptions, useAllProjects } from "../components/projects";
  */
 const ACTIONS = [
   "api_token.created", "api_token.revoked",
+  "audit_retention.removed", "audit_retention.updated", "audit_stream.removed", "audit_stream.updated",
   "change_request.applied", "change_request.approved", "change_request.cancelled", "change_request.created",
   "change_request.expired", "change_request.rejected", "change_request.stale",
   "environment.created", "environment.protection_changed", "environment.updated",
@@ -39,8 +40,8 @@ function toLocalInput(iso: string): string {
 }
 
 /** The audit log: who changed what, with the API's filters. */
-export function AuditPage() {
-  const { api } = useSession();
+export function AuditPage({ license }: { license?: LicenseState }) {
+  const { api, user } = useSession();
   const [params, setParams] = useSearchParams();
   const filters = Object.fromEntries(FILTERS.map((f) => [f, params.get(f) ?? ""])) as Record<Filter, string>;
   const events = usePaged(
@@ -56,11 +57,28 @@ export function AuditPage() {
     [api, params.toString()],
   );
   const active = FILTERS.some((f) => filters[f] !== "");
+  const access = license?.features.find((f) => f.feature === "audit_export")?.access;
+  const download = (format: string) => {
+    const q = new URLSearchParams({ format });
+    for (const f of FILTERS) if (filters[f]) q.set(f, filters[f]);
+    return `/api/v1/audit/export?${q}`;
+  };
 
   return (
     <div className="page">
       <h1>Audit log</h1>
-      <p className="muted">Every change, by whom, newest first. It is kept with no time limit.</p>
+      <p className="muted">Every change, by whom, newest first.</p>
+      {user.role === "admin" && (
+        <p className="row">
+          {access && access !== "locked" && (
+            <>
+              <a href={download("csv")} download>Download CSV</a>
+              <a href={download("json")} download>Download JSON</a>
+            </>
+          )}
+          <Link to="/audit/export">Export and retention</Link>
+        </p>
+      )}
       <AuditFilters key={params.toString()} filters={filters} onApply={(next) => setParams(next)} />
       <ErrorText error={events.error} />
       {events.items && events.items.length === 0 && <p>{active ? "No events match these filters." : "Nothing has been recorded yet."}</p>}

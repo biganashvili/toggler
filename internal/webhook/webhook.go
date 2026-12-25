@@ -80,10 +80,15 @@ func (s *Sender) Wait(ctx context.Context) {
 	}
 }
 
-func (s *Sender) deliver(body []byte) error {
-	mac := hmac.New(sha256.New, []byte(s.secret))
+// Sign is the X-Signature header of body: its HMAC-SHA256 with secret.
+func Sign(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
-	signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Sender) deliver(body []byte) error {
+	signature := Sign(s.secret, body)
 	var err error
 	for try := 0; ; try++ {
 		if err = s.try(body, signature); err == nil {

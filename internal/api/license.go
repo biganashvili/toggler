@@ -88,6 +88,7 @@ var paidRoutes = []struct {
 	{"/api/v1/scim", license.SCIM},
 	{"/api/v1/roles", license.Roles},
 	{"/api/v1/audit/export", license.AuditExport},
+	{"/api/v1/audit/retention", license.AuditExport},
 }
 
 // paidFeature is the paid feature path belongs to, if any.
