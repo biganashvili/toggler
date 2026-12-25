@@ -190,7 +190,7 @@ func describe(errs any) string { return fmt.Sprintf("%v", errs) }
 
 // paidPrefixes are the paths reserved for paid features, as the spec's
 // description lists them.
-var paidPrefixes = []string{"/api/v1/sso", "/api/v1/scim/v2", "/api/v1/roles", "/api/v1/audit/export"}
+var paidPrefixes = []string{"/api/v1/sso", "/api/v1/scim", "/api/v1/roles", "/api/v1/audit/export"}
 
 func reservedForPaid(path string) bool {
 	for _, p := range paidPrefixes {

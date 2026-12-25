@@ -10,6 +10,7 @@ import { SDKKeysPage } from "./pages/SDKKeys";
 import { TokensPage } from "./pages/Tokens";
 import { ChangePage, ChangesPage } from "./pages/Changes";
 import { AuditPage } from "./pages/Audit";
+import { ProvisioningPage } from "./pages/Provisioning";
 import { SingleSignOnPage } from "./pages/SingleSignOn";
 import { UsersPage } from "./pages/Users";
 import { ProjectLayout } from "./pages/Project";
@@ -130,6 +131,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
           <NavLink to="/audit">Audit log</NavLink>
           {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
           {user.role === "admin" && <NavLink to="/sso">Single sign-on</NavLink>}
+          {user.role === "admin" && <NavLink to="/provisioning">Provisioning</NavLink>}
           <NavLink to="/tokens">API tokens</NavLink>
           <Link to="/license">License</Link>
           <span>{user.email}</span>
@@ -152,6 +154,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
             <Route path="/changes/:id" element={<ChangePage />} />
             <Route path="/users" element={<UsersPage />} />
             <Route path="/sso" element={<SingleSignOnPage license={license.data} />} />
+            <Route path="/provisioning" element={<ProvisioningPage license={license.data} />} />
             <Route path="/tokens" element={<TokensPage />} />
             <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
             <Route path="*" element={<p>There is no page here. <Link to="/projects">Go to projects</Link>.</p>} />

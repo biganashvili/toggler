@@ -44,6 +44,7 @@ export default defineConfig({
           { text: "Load balancers", link: "/operate/load-balancers" },
           { text: "Upgrade and back up", link: "/operate/upgrade-backup" },
           { text: "Single sign-on", link: "/operate/single-sign-on" },
+          { text: "User provisioning", link: "/operate/user-provisioning" },
         ],
       },
       {

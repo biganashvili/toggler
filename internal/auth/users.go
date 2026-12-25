@@ -114,61 +114,102 @@ func (s *Service) EditUser(ctx context.Context, by audit.Actor, id uuid.UUID, e 
 			return User{}, err
 		}
 	}
+	change := userChange{Role: e.Role}
+	if e.Disabled != nil {
+		active := !*e.Disabled
+		change.Active = &active
+	}
 	var u User
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// User edits take turns, so two admins demoting each other at once
-		// can't both pass the last-admin check, nor deadlock locking each
-		// other's rows.
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", userEditLockKey); err != nil {
-			return err
-		}
-		before, err := s.lockUser(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		u = before
-		if e.Role != nil {
-			u.Role = *e.Role
-		}
-		if e.Disabled != nil && *e.Disabled != before.disabled() {
-			u.DisabledAt = nil
-			if *e.Disabled {
-				now := time.Now().UTC().Truncate(time.Microsecond)
-				u.DisabledAt = &now
-			}
-		}
-		if u.Role == before.Role && u.disabled() == before.disabled() {
-			return nil
-		}
-		if before.isActiveAdmin() && !u.isActiveAdmin() {
-			if err := s.ensureAnotherActiveAdmin(ctx, tx, id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET role = $2, disabled_at = $3 WHERE id = $1`,
-			u.ID, u.Role, u.DisabledAt); err != nil {
-			return err
-		}
-		if u.disabled() {
-			// Sessions and any password link end for good: enabling the
-			// user again doesn't bring them back.
-			if err := endSessions(ctx, tx, u.ID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM password_links WHERE user_id = $1`, u.ID); err != nil {
-				return err
-			}
-		}
-		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
-			Action: "user.updated", TargetType: "user", TargetID: u.ID,
-			Before: map[string]any{"role": before.Role, "disabled": before.DisabledAt != nil},
-			After:  map[string]any{"role": u.Role, "disabled": u.DisabledAt != nil},
-		})
+	err := s.changeUsers(ctx, func(tx pgx.Tx) error {
+		var err error
+		u, err = s.editUser(ctx, tx, by, id, change)
+		return err
 	})
 	if err != nil {
 		return User{}, apperr.Wrap("editing user", err)
 	}
 	return u, nil
+}
+
+// changeUsers runs f in a transaction that takes turns with every other
+// change to users.
+func (s *Service) changeUsers(ctx context.Context, f func(pgx.Tx) error) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", userEditLockKey); err != nil {
+			return err
+		}
+		return f(tx)
+	})
+	if pgerr.IsUniqueViolation(err) {
+		// An admin created the same user meanwhile, or the email belongs to
+		// one the provider had deleted.
+		return ErrProvisionedExists
+	}
+	return err
+}
+
+// userChange is what editUser changes; nil leaves a field as it is.
+type userChange struct {
+	Email  *string
+	Role   *string
+	Active *bool
+}
+
+// editUser changes a user. Disabling ends their sessions. The last enabled
+// admin can't be demoted or disabled. Callers hold userEditLockKey, so two
+// admins demoting each other at once can't both pass that check, nor
+// deadlock locking each other's rows.
+func (s *Service) editUser(ctx context.Context, tx pgx.Tx, by audit.Actor, id uuid.UUID, e userChange) (User, error) {
+	before, err := s.lockUser(ctx, tx, id)
+	if err != nil {
+		return User{}, err
+	}
+	u := before
+	if e.Email != nil {
+		u.Email = *e.Email
+	}
+	if e.Role != nil {
+		u.Role = *e.Role
+	}
+	if e.Active != nil && *e.Active == before.disabled() {
+		u.DisabledAt = nil
+		if !*e.Active {
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			u.DisabledAt = &now
+		}
+	}
+	if u.Email == before.Email && u.Role == before.Role && u.disabled() == before.disabled() {
+		return u, nil
+	}
+	if before.isActiveAdmin() && !u.isActiveAdmin() {
+		if err := s.ensureAnotherActiveAdmin(ctx, tx, id); err != nil {
+			return User{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET email = $2, role = $3, disabled_at = $4 WHERE id = $1`,
+		u.ID, u.Email, u.Role, u.DisabledAt); err != nil {
+		return User{}, err
+	}
+	if u.disabled() {
+		// Sessions and any password link end for good: enabling the user
+		// again doesn't bring them back.
+		if err := endSessions(ctx, tx, u.ID); err != nil {
+			return User{}, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM password_links WHERE user_id = $1`, u.ID); err != nil {
+			return User{}, err
+		}
+	}
+	ev := audit.Event{
+		Action: "user.updated", TargetType: "user", TargetID: u.ID,
+	}
+	was := map[string]any{"role": before.Role, "disabled": before.disabled()}
+	is := map[string]any{"role": u.Role, "disabled": u.disabled()}
+	if u.Email != before.Email {
+		was["email"], is["email"] = before.Email, u.Email
+	}
+	ev.Before, ev.After = was, is
+	return u, audit.Record(ctx, tx, s.tenant.ID, by, ev)
 }
 
 // ResetPassword removes a user's password, ends their sessions and returns
