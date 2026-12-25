@@ -20,6 +20,7 @@ import (
 	"github.com/biganashvili/toggler/internal/config"
 	"github.com/biganashvili/toggler/internal/flags"
 	"github.com/biganashvili/toggler/internal/license"
+	"github.com/biganashvili/toggler/internal/memlimit"
 	"github.com/biganashvili/toggler/internal/metrics"
 	"github.com/biganashvili/toggler/internal/migrate"
 	"github.com/biganashvili/toggler/internal/propagate"
@@ -59,6 +60,9 @@ func Run(ctx context.Context, getenv func(string) string, stdout *os.File, exten
 		return exitConfig
 	}
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	if limit := memlimit.Set(getenv); limit > 0 {
+		logger.Info("staying within the container's memory limit", "go_limit_mib", limit>>20)
+	}
 	if !cfg.SecureCookies() {
 		logger.Warn("session cookies are not Secure: PUBLIC_URL is plain http",
 			"public_url", cfg.PublicURL.String(), "fix", "serve over https and set PUBLIC_URL to the https address")

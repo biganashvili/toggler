@@ -28,6 +28,12 @@ that section as the release notes (docs/releasing.md).
   users that single sign-on or provisioning creates. Needs a license that
   covers `roles`; limits stay in force if it lapses.
 
+### Fixed
+
+- The server keeps within its container's memory limit. It ignored the limit
+  before, and could be killed when serving many flag fetches with thousands of
+  streams open. `GOMEMLIMIT` overrides it.
+
 ## [0.1.1] - 2026-12-24
 
 The server is the same as in 0.1.0, whose release didn't finish: its chart

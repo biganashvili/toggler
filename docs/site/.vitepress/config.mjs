@@ -42,6 +42,7 @@ export default defineConfig({
         items: [
           { text: "Install and configure", link: "/operate/install" },
           { text: "Load balancers", link: "/operate/load-balancers" },
+          { text: "Capacity", link: "/operate/capacity" },
           { text: "Upgrade and back up", link: "/operate/upgrade-backup" },
           { text: "Single sign-on", link: "/operate/single-sign-on" },
           { text: "User provisioning", link: "/operate/user-provisioning" },
