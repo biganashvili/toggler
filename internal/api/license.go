@@ -85,7 +85,7 @@ var paidRoutes = []struct {
 	feature license.Feature
 }{
 	{"/api/v1/sso", license.SSO},
-	{"/api/v1/scim/v2", license.SCIM},
+	{"/api/v1/scim", license.SCIM},
 	{"/api/v1/roles", license.Roles},
 	{"/api/v1/audit/export", license.AuditExport},
 }

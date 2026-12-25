@@ -11,7 +11,7 @@ info:
     operation may also answer 429 (rate limited, with `Retry-After`), 500, or
     503 while the server is starting up; those come under `default`.
 
-    Paid features live under /api/v1/sso, /api/v1/scim/v2, /api/v1/roles
+    Paid features live under /api/v1/sso, /api/v1/scim, /api/v1/roles
     and /api/v1/audit/export. Every request there answers 402 unless the
     installed license covers the feature, and every write but logging in
     answers 402 once the license is read-only (see GET /api/v1/license).
@@ -33,6 +33,7 @@ tags:
   - name: audit
   - name: license
   - name: sso
+  - name: scim
 
 paths:
   /healthz:
@@ -1393,6 +1394,362 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/scim/token:
+    get:
+      tags: [scim]
+      operationId: getSCIMToken
+      summary: The SCIM base URL and token, for connecting an identity provider. Admin only.
+      description: >
+        `token` is null until one is created. The plain token is never shown again.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "200":
+          description: The connection's settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SCIMSettings"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [scim]
+      operationId: createSCIMToken
+      summary: Create the SCIM token, replacing any earlier one. Admin only.
+      description: >
+        The earlier token stops working at once. An API token can't do this.
+        Audited as `scim_token.created`.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "201":
+          description: The new token, shown only now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewSCIMToken"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [scim]
+      operationId: revokeSCIMToken
+      summary: Revoke the SCIM token. Admin only.
+      description: >
+        It stops working at once. Users stay as they are. Audited as
+        `scim_token.revoked`.
+      security:
+        - session: []
+        - apiToken: []
+      responses:
+        "204":
+          description: Revoked.
+        "401":
+          $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/scim/v2/Users:
+    get:
+      tags: [scim]
+      operationId: listSCIMUsers
+      summary: Find users, as SCIM resources.
+      security:
+        - scimToken: []
+      parameters:
+        - name: filter
+          in: query
+          description: '`userName`, `externalId` or `emails.value`, with `eq` and one quoted value.'
+          schema:
+            type: string
+        - name: startIndex
+          in: query
+          description: The first result to return, counted from 1.
+          schema:
+            type: integer
+            default: 1
+        - name: count
+          in: query
+          description: How many to return, at most 200.
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: The users.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/SCIMUserList"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        "400":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [scim]
+      operationId: createSCIMUser
+      summary: Create a user.
+      description: >
+        Always a member, without a password. The email is the primary one in
+        `emails`, or else `userName`. Attributes not listed are ignored. A
+        user deleted through SCIM comes back as if new.
+      security:
+        - scimToken: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              $ref: "#/components/schemas/SCIMUserEdit"
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SCIMUserEdit"
+      responses:
+        "201":
+          description: The user.
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/SCIMUser"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        "400":
+          $ref: "#/components/responses/SCIMError"
+        "409":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/scim/v2/Users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [scim]
+      operationId: getSCIMUser
+      summary: One user.
+      security:
+        - scimToken: []
+      responses:
+        "200":
+          description: The user.
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/SCIMUser"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        "404":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [scim]
+      operationId: replaceSCIMUser
+      summary: Replace what SCIM knows of a user.
+      description: >
+        Setting `active` to false disables the user and ends their sessions.
+        Leaving it out changes nothing about it. The last enabled admin can't
+        be disabled (409).
+      security:
+        - scimToken: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              $ref: "#/components/schemas/SCIMUserEdit"
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SCIMUserEdit"
+      responses:
+        "200":
+          description: The user.
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/SCIMUser"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        "400":
+          $ref: "#/components/responses/SCIMError"
+        "404":
+          $ref: "#/components/responses/SCIMError"
+        "409":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      tags: [scim]
+      operationId: patchSCIMUser
+      summary: Change some of a user.
+      description: >
+        As PUT, for single attributes.
+      security:
+        - scimToken: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              $ref: "#/components/schemas/SCIMPatch"
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SCIMPatch"
+      responses:
+        "200":
+          description: The user.
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/SCIMUser"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        "400":
+          $ref: "#/components/responses/SCIMError"
+        "404":
+          $ref: "#/components/responses/SCIMError"
+        "409":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [scim]
+      operationId: deleteSCIMUser
+      summary: Deprovision a user.
+      description: >
+        SCIM no longer sees the user. In Toggler they stay, disabled, for the
+        audit log, and lose their sessions, password, API tokens, single
+        sign-on accounts and any admin role. Audited as `user.deprovisioned`.
+      security:
+        - scimToken: []
+      responses:
+        "204":
+          description: Deprovisioned.
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        "404":
+          $ref: "#/components/responses/SCIMError"
+        "409":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/scim/v2/ServiceProviderConfig:
+    get:
+      tags: [scim]
+      operationId: getSCIMConfig
+      summary: Which parts of SCIM are supported.
+      security:
+        - scimToken: []
+      responses:
+        "200":
+          description: What is supported.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/SCIMDiscovery"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/scim/v2/ResourceTypes:
+    get:
+      tags: [scim]
+      operationId: listSCIMResourceTypes
+      summary: Which resources there are, only users.
+      security:
+        - scimToken: []
+      responses:
+        "200":
+          description: What is supported.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/SCIMDiscovery"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /api/v1/scim/v2/Schemas:
+    get:
+      tags: [scim]
+      operationId: listSCIMSchemas
+      summary: Which attributes a user has.
+      security:
+        - scimToken: []
+      responses:
+        "200":
+          description: What is supported.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/SCIMDiscovery"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/SCIMError"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/audit:
     get:
       tags: [audit]
@@ -1986,6 +2343,10 @@ components:
       type: apiKey
       in: cookie
       name: toggler_session
+    scimToken:
+      type: http
+      scheme: bearer
+      description: The SCIM token (ffp_…) an admin creates for the identity provider. It opens only /api/v1/scim/v2.
     apiToken:
       type: http
       scheme: bearer
@@ -2062,6 +2423,13 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+
+    SCIMError:
+      description: A SCIM error.
+      content:
+        application/scim+json:
+          schema:
+            $ref: "#/components/schemas/SCIMError"
 
     SSORedirect:
       description: Go to Location.
@@ -2144,6 +2512,157 @@ components:
           description: >
             Leave it out to keep the current one. Required the first time,
             and whenever the issuer changes.
+
+    SCIMSettings:
+      type: object
+      additionalProperties: false
+      required: [base_url, token]
+      properties:
+        base_url:
+          type: string
+          description: The SCIM address (tenant URL) to enter at the provider.
+        token:
+          oneOf:
+            - $ref: "#/components/schemas/SCIMToken"
+            - type: "null"
+
+    NewSCIMToken:
+      type: object
+      additionalProperties: false
+      required: [base_url, token, plain_token]
+      properties:
+        base_url:
+          type: string
+        token:
+          $ref: "#/components/schemas/SCIMToken"
+        plain_token:
+          type: string
+
+    SCIMToken:
+      type: object
+      additionalProperties: false
+      required: [prefix, created_at, last_used_at]
+      properties:
+        prefix:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, "null"]
+          format: date-time
+
+    SCIMEmail:
+      type: object
+      required: [value]
+      properties:
+        value:
+          type: string
+        type:
+          type: string
+        primary:
+          type: boolean
+
+    SCIMUser:
+      type: object
+      additionalProperties: false
+      required: [schemas, id, userName, active, emails, meta]
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+        id:
+          type: string
+        externalId:
+          type: string
+        userName:
+          type: string
+        active:
+          type: boolean
+        emails:
+          type: array
+          items:
+            $ref: "#/components/schemas/SCIMEmail"
+        meta:
+          type: object
+
+    SCIMUserEdit:
+      type: object
+      required: [userName]
+      properties:
+        userName:
+          type: string
+        externalId:
+          type: string
+        active:
+          type: boolean
+        emails:
+          type: array
+          items:
+            $ref: "#/components/schemas/SCIMEmail"
+
+    SCIMPatch:
+      type: object
+      required: [Operations]
+      properties:
+        Operations:
+          type: array
+          items:
+            type: object
+            required: [op]
+            properties:
+              op:
+                type: string
+                description: add, replace or remove, in any case.
+              path:
+                type: string
+              value: {}
+
+    SCIMUserList:
+      type: object
+      additionalProperties: false
+      required: [schemas, totalResults, startIndex, itemsPerPage, Resources]
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+        totalResults:
+          type: integer
+        startIndex:
+          type: integer
+        itemsPerPage:
+          type: integer
+        Resources:
+          type: array
+          items:
+            $ref: "#/components/schemas/SCIMUser"
+
+    SCIMDiscovery:
+      type: object
+      required: [schemas]
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+
+    SCIMError:
+      type: object
+      additionalProperties: false
+      required: [schemas, status, detail]
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        scimType:
+          type: string
+        detail:
+          type: string
 
     SAMLSettings:
       type: object
@@ -2768,7 +3287,7 @@ components:
       enum: [sso, scim, roles, audit_export]
       description: >
         sso: OIDC and SAML single sign-on (/api/v1/sso). scim: SCIM v2 user
-        provisioning (/api/v1/scim/v2). roles: fine-grained roles
+        provisioning (/api/v1/scim). roles: fine-grained roles
         (/api/v1/roles). audit_export: audit export and retention policies
         (/api/v1/audit/export).
 

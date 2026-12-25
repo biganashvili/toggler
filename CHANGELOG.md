@@ -14,6 +14,10 @@ that section as the release notes (docs/releasing.md).
   SAML 2.0 provider that an admin sets under *Single sign-on*. A first login
   is matched to a user by the email the provider has verified, or creates a
   member. Needs a license that covers `sso`.
+- **User provisioning (paid):** an identity provider creates, updates and
+  disables users through SCIM 2.0, with a token an admin creates under
+  *Provisioning*. Disabling a user ends their sessions at once. Needs a
+  license that covers `scim`.
 
 ## [0.1.1] - 2026-12-24
 

@@ -39,7 +39,7 @@ Toggler doesn't fetch new metadata by itself. The settings show when the provide
 | The user is disabled in Toggler | Refused |
 | The user is already linked to another account at the provider | Refused |
 
-Disabling someone at the provider stops new logins, but doesn't end a session they already have. To lock them out at once, disable the user in Toggler too.
+Disabling someone at the provider stops new logins, but doesn't end a session they already have. To lock them out at once, disable the user in Toggler too, or let the provider do it through [user provisioning](/operate/user-provisioning).
 
 If someone's account at the provider was replaced, reset their password in Toggler. That unlinks the old account, and their next login links the new one.
 
