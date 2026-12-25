@@ -120,7 +120,7 @@ export function SetPasswordForm({ api, token, onDone }: { api: Api; token: strin
 export function LoginForm({ api, notice, onDone }: { api: Api; notice?: string; onDone: (u: User) => void }) {
   const { error, busy, submit } = useSubmit();
   // Without a license this answers 402: then there is just no button.
-  const sso = useLoad(() => api.GET("/api/v1/sso"), [api]).data?.oidc;
+  const sso = useLoad(() => api.GET("/api/v1/sso"), [api]).data;
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -145,7 +145,8 @@ export function LoginForm({ api, notice, onDone }: { api: Api; notice?: string; 
         <ErrorText error={error} />
         <button type="submit" disabled={busy}>Log in</button>
         {/* A plain link: the server redirects the browser to the provider. */}
-        {sso && <a href="/api/v1/sso/oidc/login">Log in with {sso.name}</a>}
+        {sso?.oidc && <a href="/api/v1/sso/oidc/login">Log in with {sso.oidc.name}</a>}
+        {sso?.saml && <a href="/api/v1/sso/saml/login">Log in with {sso.saml.name}</a>}
       </form>
     </Centered>
   );
@@ -156,6 +157,7 @@ const SSO_ERRORS: Record<string, string> = {
   disabled: "Your user is disabled. Ask an admin to enable it.",
   email_not_verified: "Your identity provider hasn't verified your email address, so Toggler can't tell which user you are. Ask an admin for help.",
   expired: "The login took too long or was started in another browser. Try again.",
+  no_account_id: "Your identity provider didn't send a permanent ID for your account. Ask an admin to check the SAML settings.",
   not_configured: "Single sign-on isn't set up.",
   other_identity: "Your email belongs to a user linked to another account at your identity provider. Ask an admin to reset that user's password, which unlinks it.",
   read_only: "The Toggler license has expired, so only people who have logged in this way before can. Ask an admin for help.",

@@ -4,7 +4,7 @@ The first time someone logs in through an identity provider, they are matched to
 
 Without the verified check, anyone who can type an admin's address into their profile at the provider would become that admin. Emails also change hands: matching by email every time would give a new employee their predecessor's account. Issuer and subject never do.
 
-These rules live in the core (`internal/auth`), so SAML (#35) uses the same ones. The protocol lives in `/ee/sso`. The core never imports it: `/ee` packages add their routes through `api.Host`, and only `cmd/server` names them (ADR-0001).
+These rules live in the core (`internal/auth`), so SAML (#35) uses the same ones (ADR-0016 says how it meets them). The protocol lives in `/ee/sso`. The core never imports it: `/ee` packages add their routes through `api.Host`, and only `cmd/server` names them (ADR-0001).
 
 ## Considered Options
 

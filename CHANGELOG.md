@@ -10,9 +10,9 @@ that section as the release notes (docs/releasing.md).
 
 ### Added
 
-- **Single sign-on (paid):** users log in through an OpenID Connect
-  provider that an admin sets under *Single sign-on*. A first login is
-  matched to a user by the email the provider has verified, or creates a
+- **Single sign-on (paid):** users log in through an OpenID Connect or
+  SAML 2.0 provider that an admin sets under *Single sign-on*. A first login
+  is matched to a user by the email the provider has verified, or creates a
   member. Needs a license that covers `sso`.
 
 ## [0.1.1] - 2026-12-24

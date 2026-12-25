@@ -13,6 +13,7 @@ export type EnvironmentEdit = components["schemas"]["EnvironmentEdit"];
 export type AuditEvent = components["schemas"]["AuditEvent"];
 export type LicenseState = components["schemas"]["LicenseState"];
 export type OIDCSettings = components["schemas"]["OIDCSettings"];
+export type SAMLSettings = components["schemas"]["SAMLSettings"];
 export type PaidFeature = components["schemas"]["PaidFeature"];
 
 /**
