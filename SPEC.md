@@ -104,6 +104,13 @@ audit_events(id, tenant_id, created_at,
              before JSONB NULL, after JSONB NULL,
              emergency BOOL DEFAULT false, reason TEXT NULL)  -- kept with no time limit in the free edition (S4)
 
+audit_streams(tenant_id PRIMARY KEY, id, url, secret,       -- where events are streamed to; secret plain, never returned or audited
+              created_at, last_delivered_at NULL, failures, last_error NULL, retry_at NULL)
+
+audit_outbox(seq PRIMARY KEY, tenant_id, event_id UNIQUE)   -- events still to be streamed
+
+audit_retention(tenant_id PRIMARY KEY, id, days)            -- no row: no time limit
+
 flag_usage_daily(flag_id, environment_id, day DATE,
                  evaluations BIGINT, last_evaluated_at timestamptz,
                  PRIMARY KEY (flag_id, environment_id, day))  -- deleted after 90 days (S3)
@@ -197,16 +204,19 @@ Auth: session cookie (UI) or `Authorization: Bearer <api_token>`. Errors use RFC
 | Change requests | `GET /change-requests?status=&project=&env=`, `GET /change-requests/{id}`, `POST /change-requests/{id}/approve` (applies automatically on the final required approval), `POST .../reject`, `POST .../cancel` (requester only) |
 | Usage | `GET /projects/{p}/flags/{f}/usage?days=30` |
 | Audit | `GET /audit?project=&env=&flag=&actor=&action=&from=&to=`, newest first, paged by cursor; any signed-in user. `flag` (a key; needs `project`) selects the events of every flag that had that key in the project, deleted ones included, for its history; `actor` matches `actor.display` (a user's email) in any case; `from` is inclusive, `to` exclusive (RFC 3339) |
+| Audit export (paid) | `GET /audit/export?format=csv\|json` with the filters of `GET /audit`, `GET/PUT/DELETE /audit/export/stream` `{url, secret}` (the secret is never returned), `GET/PUT/DELETE /audit/retention` `{days}` (30 to 3650); all admin only |
 | License | `GET /license` (any signed-in user: status `none`/`active`/`expiring`/`grace`/`expired`, the license, and each paid feature's access `locked`/`available`/`read_only`), `PUT /license` `{license}` (admin; 422 unless correctly signed; audited as `license.installed`). License file: `toggler-license-v1.<base64url JSON payload>.<base64url Ed25519 signature>`, payload `{id, licensee, issued_at, expires_at, features}` with features from `sso`, `scim`, `roles`, `audit_export` |
 | Single sign-on (paid) | `GET /sso` (public; what the login page offers), `GET/PUT/DELETE /sso/oidc` (admin; the client secret is never returned), `GET /sso/oidc/login` and `GET /sso/oidc/callback` (for browsers: they redirect, with `?sso_error=<reason>` to the login page on failure), `GET/PUT/DELETE /sso/saml` (admin), `GET /sso/saml/login`, `POST /sso/saml/acs` (likewise for browsers) |
 | User provisioning (paid) | `GET/POST/DELETE /scim/token` (admin; the plain token is shown once), and SCIM v2 with that token as bearer: `GET/POST /scim/v2/Users`, `GET/PUT/PATCH/DELETE /scim/v2/Users/{id}`, `GET /scim/v2/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas`. Errors after the license check are SCIM errors (`application/scim+json`) |
-| Paid (`/ee`) | `/sso/*`, `/scim/*`, `/roles/*`, `/audit/export/*`, all returning `402` unless the license covers the feature, and `402` to writes, except logging in and disabling or deleting users through SCIM, once the license is read-only (30 days after expiry) |
+| Paid (`/ee`) | `/sso/*`, `/scim/*`, `/roles/*`, `/audit/export/*`, `/audit/retention`, all returning `402` unless the license covers the feature, and `402` to writes, except logging in and disabling or deleting users through SCIM, once the license is read-only (30 days after expiry) |
 
 **Password links:** the server sends no email (Postgres is the only dependency), so an admin hands a new or reset user a one-time link, `PUBLIC_URL/set-password#token=…`, with which they set their own password. The token sits in the fragment so it stays out of server and proxy logs; only its hash is stored. A link works once, until `PASSWORD_LINK_TTL`, and is replaced by any newer link for the same user; a disabled user's link is refused.
 
 **Single sign-on accounts (ADR-0015):** a provider account's first login is linked to the user with its email, only if the provider reports the email as verified; with no such user, a member is created. Later logins go by issuer and subject alone. A user has at most one account per issuer, so an email that passes to someone else at the provider opens nothing; `reset-password` unlinks. Disabled users are refused. Passwords keep working. While the license is read-only, linked users still log in and nothing new is linked or created. SAML follows the same rules (ADR-0016): an email counts as verified if the admin vouches for the provider or the assertion says so, and the account ID must be a persistent NameID or a chosen attribute, never the email.
 
 **User provisioning (ADR-0017):** the provider sees every user, matching those already here by email. Users it creates are members without a password; it can never set a role. Making a user inactive disables them and ends their sessions. Deleting also removes their password, API tokens, single sign-on accounts and admin role, and keeps the row for the audit log. The last enabled admin can't be disabled.
+
+**Audit export (ADR-0018):** each event is queued in the transaction that records it and leaves the queue once delivered, so it is streamed at least once, in order. One server copy delivers at a time. A failing destination is retried after 2 seconds, doubling up to 5 minutes, for as long as it takes. Retention deletes events older than the policy at startup, when the policy changes and every hour, whether or not they were streamed. While the license is read-only nothing is deleted and events wait in the queue.
 
 **Permissions (free edition):** Admin can do everything. Member can manage flags and values, create and review change requests, and manage their own API tokens. Member **cannot** manage users, environment protection settings, SDK keys or the license.
 

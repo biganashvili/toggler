@@ -18,6 +18,11 @@ that section as the release notes (docs/releasing.md).
   disables users through SCIM 2.0, with a token an admin creates under
   *Provisioning*. Disabling a user ends their sessions at once. Needs a
   license that covers `scim`.
+- **Audit export and retention (paid):** stream audit events to a signed
+  webhook or a syslog server, download them as CSV or JSON, and delete those
+  older than a set number of days. Needs a license that covers
+  `audit_export`. Without a retention policy, events are still kept with no
+  time limit.
 
 ## [0.1.1] - 2026-12-24
 

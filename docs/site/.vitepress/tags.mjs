@@ -7,6 +7,7 @@ export const TAGS = {
   "change-requests": "Change requests",
   "sdk-keys": "SDK keys",
   audit: "Audit log",
+  "audit-export": "Audit export and retention",
   license: "License",
   sso: "Single sign-on",
   scim: "User provisioning (SCIM)",
