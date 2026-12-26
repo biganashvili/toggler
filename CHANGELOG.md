@@ -28,6 +28,9 @@ that section as the release notes (docs/releasing.md).
   users that single sign-on or provisioning creates. Needs a license that
   covers `roles`; limits stay in force if it lapses.
 
+- **Change your own password** from the bottom of the menu. It ends your other
+  sessions.
+
 ### Changed
 
 - The admin UI has a new design: a sidebar, clearer tables and forms, and a

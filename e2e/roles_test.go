@@ -167,8 +167,8 @@ func TestEveryWriteRefusesAUserWhoseRoleGrantsNothing(t *testing.T) {
 	// The writes that aren't a role's business, and why.
 	open := []string{
 		"POST /api/v1/setup", "POST /api/v1/auth/login", "POST /api/v1/auth/logout", "POST /api/v1/auth/set-password", // anyone's
-		"POST /api/v1/sso/saml/acs",                         // logging in
-		"POST /api/v1/tokens", "DELETE /api/v1/tokens/{id}", // their own
+		"POST /api/v1/sso/saml/acs",                                                     // logging in
+		"POST /api/v1/me/password", "POST /api/v1/tokens", "DELETE /api/v1/tokens/{id}", // their own
 		"POST /api/v1/change-requests/{id}/cancel",                     // their own; others' are refused (below)
 		"POST /api/v1/scim/v2/Users", "PUT /api/v1/scim/v2/Users/{id}", // only for the SCIM token
 		"PATCH /api/v1/scim/v2/Users/{id}", "DELETE /api/v1/scim/v2/Users/{id}",

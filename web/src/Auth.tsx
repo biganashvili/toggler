@@ -177,10 +177,10 @@ export function ssoNotice(search: string): string | undefined {
   return code === null ? undefined : (SSO_ERRORS[code] ?? "Single sign-on failed. Try again, or ask an admin to check the server log.");
 }
 
-const PASSWORDS_DIFFER = "The passwords do not match.";
+export const PASSWORDS_DIFFER = "The passwords do not match.";
 
 /** The password a form with password and confirm fields chose, or undefined if the two differ. */
-function chosenPassword(f: FormData): string | undefined {
+export function chosenPassword(f: FormData): string | undefined {
   const password = String(f.get("password"));
   return password === f.get("confirm") ? password : undefined;
 }

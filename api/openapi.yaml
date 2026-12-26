@@ -203,6 +203,40 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /api/v1/me/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change your own password.
+      description: >
+        Needs a login session: an API token gets 403. Your other sessions end;
+        this one and your API tokens keep working. Without a password (single sign-on or
+        provisioned users) the answer is 409: an admin can reset it to get
+        you a link. Limited per IP and per account, together with logging in.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePassword"
+      responses:
+        "204":
+          description: The password is changed.
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /api/v1/auth/set-password:
     post:
       tags: [auth]
@@ -3471,6 +3505,19 @@ components:
           type: string
           minLength: 12
           maxLength: 256
+
+    ChangePassword:
+      type: object
+      required: [current_password, new_password]
+      additionalProperties: false
+      properties:
+        current_password:
+          type: string
+        new_password:
+          type: string
+          minLength: 12
+          maxLength: 256
+          description: Must differ from the current one.
 
     NewProject:
       type: object

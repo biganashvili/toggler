@@ -356,6 +356,57 @@ func (s *Service) SetPassword(ctx context.Context, token, password string) error
 	return apperr.Wrap("setting password", err)
 }
 
+// ChangePassword replaces a user's own password, given the current one. Their
+// other sessions end, all but keepSession's. There is no password link to
+// remove: a user has one only while they have no password.
+func (s *Service) ChangePassword(ctx context.Context, by audit.Actor, keepSession, current, password string) error {
+	if err := validatePassword(password); err != nil {
+		return err
+	}
+	var old *string
+	if err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE tenant_id = $1 AND id = $2`,
+		s.tenant.ID, by.UserID).Scan(&old); err != nil {
+		return apperr.Wrap("reading password", err)
+	}
+	if old == nil {
+		return apperr.Conflict("you have no password yet; ask an admin for a link to set one")
+	}
+	ok, err := checkPassword(ctx, *old, current)
+	if err != nil {
+		return apperr.Wrap("checking password", err)
+	}
+	if !ok {
+		return apperr.Invalid("current password", "is wrong")
+	}
+	if password == current {
+		return apperr.Invalid("new password", "must differ from the current one")
+	}
+	hash, err := hashPassword(ctx, password)
+	if err != nil {
+		return err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The hashing took a while: a reset or change made meanwhile wins.
+		tag, err := tx.Exec(ctx,
+			`UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = $3 AND disabled_at IS NULL`,
+			by.UserID, hash, *old)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return apperr.Conflict("your password was changed or reset at the same time; log in again")
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2`,
+			by.UserID, tokenHash(keepSession)); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
+			Action: "user.password_changed", TargetType: "user", TargetID: by.UserID,
+		})
+	})
+	return apperr.Wrap("changing password", err)
+}
+
 // newLink replaces the user's password link with a new one.
 func (s *Service) newLink(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (PasswordLink, error) {
 	raw := make([]byte, 32)

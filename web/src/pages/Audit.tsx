@@ -25,7 +25,7 @@ const ACTIONS = [
   "scim_token.created", "scim_token.revoked",
   "sdk_key.created", "sdk_key.revoked", "sdk_key.rotated",
   "sso.oidc.removed", "sso.oidc.updated", "sso.saml.removed", "sso.saml.updated",
-  "user.created", "user.deprovisioned", "user.identity_linked", "user.password_reset", "user.password_set", "user.updated",
+  "user.created", "user.deprovisioned", "user.identity_linked", "user.password_changed", "user.password_reset", "user.password_set", "user.updated",
 ];
 
 /** The filters the API takes, as kept in the address. */

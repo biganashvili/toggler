@@ -14,8 +14,8 @@ import (
 type limits struct {
 	apiPerIP      *ratelimit.Limiter // every /api/v1 request
 	apiPerUser    *ratelimit.Limiter // every signed-in request
-	authPerIP     *ratelimit.Limiter // login and setup attempts
-	loginPerEmail *ratelimit.Limiter // login attempts per account
+	authPerIP     *ratelimit.Limiter // login, setup and password attempts
+	loginPerEmail *ratelimit.Limiter // login and password change attempts per account
 }
 
 func newLimits() limits {
