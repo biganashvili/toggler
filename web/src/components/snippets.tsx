@@ -6,9 +6,8 @@ type Language = (typeof LANGUAGES)[number];
 
 /**
  * Code that evaluates a flag with an SDK key from TOGGLER_SDK_KEY, so the
- * key never has to be pasted into code. Go uses the Toggler provider; Node
- * and Java use OpenFeature's generic OFREP providers until Toggler's own
- * ship; OFREP is plain HTTP.
+ * key never has to be pasted into code. Go, Node and Java use Toggler's
+ * providers; OFREP is plain HTTP.
  */
 export function snippet(language: Language, baseUrl: string, flag: string): string {
   switch (language) {
@@ -26,26 +25,23 @@ openfeature.SetProvider(provider)
 client := openfeature.NewDefaultClient()
 enabled := client.Boolean(ctx, "${flag}", false, openfeature.EvaluationContext{})`;
     case "Node":
-      return `// npm install @openfeature/server-sdk @openfeature/ofrep-provider
+      return `// npm install @biganashvili/toggler-node @openfeature/server-sdk
 import { OpenFeature } from "@openfeature/server-sdk";
-import { OFREPProvider } from "@openfeature/ofrep-provider";
+import { TogglerProvider } from "@biganashvili/toggler-node";
 
-OpenFeature.setProvider(
-  new OFREPProvider({
-    baseUrl: "${baseUrl}",
-    headers: [["Authorization", \`Bearer \${process.env.TOGGLER_SDK_KEY}\`]],
-  }),
-);
-const client = OpenFeature.getClient();
-const enabled = await client.getBooleanValue("${flag}", false);`;
+// Don't wait for the provider: the app starts even if the server is away.
+OpenFeature.setProvider(new TogglerProvider({
+  baseUrl: "${baseUrl}",
+  sdkKey: process.env.TOGGLER_SDK_KEY,
+}));
+const enabled = await OpenFeature.getClient().getBooleanValue("${flag}", false);`;
     case "Java":
-      return `// Maven: dev.openfeature:sdk and dev.openfeature.contrib.providers:ofrep:0.0.2
-OfrepProviderOptions options = OfrepProviderOptions.builder()
-    .baseUrl("${baseUrl}")
-    .headers(ImmutableMap.of("Authorization", "Bearer " + System.getenv("TOGGLER_SDK_KEY")))
-    .build();
+      return `// Maven: io.github.biganashvili:toggler-java:0.1.0 and dev.openfeature:sdk
+TogglerProvider provider = new TogglerProvider(
+    TogglerOptions.builder("${baseUrl}", System.getenv("TOGGLER_SDK_KEY")).build());
+// Don't wait for the provider: the app starts even if the server is away.
 OpenFeatureAPI api = OpenFeatureAPI.getInstance();
-api.setProvider(OfrepProvider.constructProvider(options));
+api.setProvider(provider);
 boolean enabled = api.getClient().getBooleanValue("${flag}", false);`;
     case "OFREP":
       return `# Any OpenFeature remote evaluation (OFREP) client works; or call it directly:

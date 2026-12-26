@@ -1,25 +1,27 @@
 # Java
 
-::: warning Not on Maven Central yet
-For now, build the provider from source and install it in your local Maven repository. To avoid that, use [OFREP](/providers/ofrep).
-:::
-
 The provider plugs into the [OpenFeature Java SDK](https://openfeature.dev/docs/reference/sdks/server/java/). It needs Java 11 or later.
 
-```shell
-git clone https://github.com/biganashvili/toggler-java
-cd toggler-java
-./mvnw install
-```
-
-Then add it to your project next to `dev.openfeature:sdk`. Use the version in the `pom.xml` you built:
+Maven:
 
 ```xml
 <dependency>
   <groupId>io.github.biganashvili</groupId>
   <artifactId>toggler-java</artifactId>
-  <version><!-- the version you built --></version>
+  <version>0.1.0</version>
 </dependency>
+<dependency>
+  <groupId>dev.openfeature</groupId>
+  <artifactId>sdk</artifactId>
+  <version>1.23.0</version>
+</dependency>
+```
+
+Gradle:
+
+```kotlin
+implementation("io.github.biganashvili:toggler-java:0.1.0")
+implementation("dev.openfeature:sdk:1.23.0")
 ```
 
 ## Read a flag
