@@ -159,9 +159,9 @@ it("offers snippets for Go, Node, Java and OFREP that read the key from the envi
 it("writes snippets that use each language's provider", () => {
   const url = "https://flags.example.com";
   expect(snippet("Go", url, "f")).toContain('toggler.New(toggler.Options{\n\tBaseURL: "https://flags.example.com"');
-  expect(snippet("Node", url, "f")).toContain("new OFREPProvider({");
+  expect(snippet("Node", url, "f")).toContain('new TogglerProvider({\n  baseUrl: "https://flags.example.com"');
   expect(snippet("Node", url, "f")).toContain("process.env.TOGGLER_SDK_KEY");
-  expect(snippet("Java", url, "f")).toContain("OfrepProvider.constructProvider(options)");
+  expect(snippet("Java", url, "f")).toContain('TogglerOptions.builder("https://flags.example.com", System.getenv("TOGGLER_SDK_KEY"))');
   expect(snippet("OFREP", url, "f")).toContain('curl -X POST "https://flags.example.com/ofrep/v1/evaluate/flags/f"');
 });
 

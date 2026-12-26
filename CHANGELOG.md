@@ -32,6 +32,8 @@ that section as the release notes (docs/releasing.md).
 
 - The admin UI has a new design: a sidebar, clearer tables and forms, and a
   layout that works on phones. It follows the system's light or dark setting.
+- The code samples for Node.js and Java use Toggler's own providers, now on
+  npm and Maven Central.
 
 ### Fixed
 
