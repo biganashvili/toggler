@@ -28,8 +28,8 @@ that section as the release notes (docs/releasing.md).
   users that single sign-on or provisioning creates. Needs a license that
   covers `roles`; limits stay in force if it lapses.
 
-- **Change your own password** from the bottom of the menu. It ends your other
-  sessions.
+- **Change your own password** from the bottom of the menu. It logs you
+  out everywhere else.
 
 ### Changed
 
@@ -43,6 +43,8 @@ that section as the release notes (docs/releasing.md).
 - The server keeps within its container's memory limit. It ignored the limit
   before, and could be killed when serving many flag fetches with thousands of
   streams open. `GOMEMLIMIT` overrides it.
+- A login that overlaps a password reset, or the user being disabled, no
+  longer gets a session with the old password.
 
 ## [0.1.1] - 2026-12-24
 
