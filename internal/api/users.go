@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/biganashvili/toggler/internal/apperr"
 	"github.com/biganashvili/toggler/internal/auth"
 )
 
@@ -61,4 +62,25 @@ func (h *Handler) setPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.done(w, r, h.auth.SetPassword(r.Context(), in.Token, in.Password))
+}
+
+// changePassword is for a login session only: it keeps that session, and a
+// leaked API token must not become a way to guess its owner's password.
+func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	if _, ok := currentToken(r); ok {
+		h.fail(w, r, apperr.Forbidden("an API token can't change a password; sign in to change it"))
+		return
+	}
+	var in struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if !h.decode(w, r, &in) {
+		return
+	}
+	// A stolen session must not allow more guesses than the login form does.
+	if !allow(w, h.limits.authPerIP, clientIP(r)) || !allow(w, h.limits.loginPerEmail, currentUser(r).Email) {
+		return
+	}
+	h.done(w, r, h.auth.ChangePassword(r.Context(), actor(r), sessionToken(r), in.Current, in.New))
 }

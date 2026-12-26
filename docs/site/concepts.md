@@ -52,6 +52,8 @@ With a license, admins can also limit members to some projects and environments 
 
 Toggler doesn't send email. When an admin adds a user or resets a password, they get a one-time link to pass on. It works for 72 hours by default.
 
+To change your own password, choose **Change password** at the bottom of the menu. That logs you out everywhere else, but your API tokens keep working.
+
 ## Approvals
 
 An admin can mark an environment as **protected** and choose how many approvals a change needs. From then on:

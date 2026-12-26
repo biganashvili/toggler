@@ -12,6 +12,7 @@ import { TokensPage } from "./pages/Tokens";
 import { ChangePage, ChangesPage } from "./pages/Changes";
 import { AuditPage } from "./pages/Audit";
 import { AuditExportPage } from "./pages/AuditExport";
+import { PasswordPage } from "./pages/Password";
 import { ProvisioningPage } from "./pages/Provisioning";
 import { SingleSignOnPage } from "./pages/SingleSignOn";
 import { UsersPage } from "./pages/Users";
@@ -214,6 +215,9 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
               <span className="truncate font-medium text-title" title={user.email}>
                 {user.email}
               </span>
+              <Link to="/password" onClick={() => setMenu(false)}>
+                Change password
+              </Link>
               <Button onClick={logout} disabled={busy}>
                 Log out
               </Button>
@@ -241,6 +245,7 @@ function Shell({ api, user, onLoggedOut }: { api: Api; user: User; onLoggedOut: 
               <Route path="/roles" element={<RolesPage license={license.data} />} />
               <Route path="/sso" element={<SingleSignOnPage license={license.data} />} />
               <Route path="/provisioning" element={<ProvisioningPage license={license.data} />} />
+              <Route path="/password" element={<PasswordPage />} />
               <Route path="/tokens" element={<TokensPage />} />
               <Route path="/license" element={<LicensePage state={license.data} error={license.error} onInstalled={license.reload} />} />
               <Route
