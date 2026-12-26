@@ -356,35 +356,37 @@ func (s *Service) SetPassword(ctx context.Context, token, password string) error
 	return apperr.Wrap("setting password", err)
 }
 
-// ChangePassword replaces a user's own password, given the current one. Their
-// other sessions end, all but keepSession's. There is no password link to
-// remove: a user has one only while they have no password.
-func (s *Service) ChangePassword(ctx context.Context, by audit.Actor, keepSession, current, password string) error {
+// ChangePassword replaces a user's own password, given the current one. All
+// their sessions end, and the one it returns replaces the caller's: someone
+// else may hold a copy of that token. There is no password link to remove: a
+// user has one only while they have no password.
+func (s *Service) ChangePassword(ctx context.Context, by audit.Actor, current, password string) (Session, error) {
 	if err := validatePassword(password); err != nil {
-		return err
+		return Session{}, err
 	}
 	var old *string
 	if err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE tenant_id = $1 AND id = $2`,
 		s.tenant.ID, by.UserID).Scan(&old); err != nil {
-		return apperr.Wrap("reading password", err)
+		return Session{}, apperr.Wrap("reading password", err)
 	}
 	if old == nil {
-		return apperr.Conflict("you have no password yet; ask an admin for a link to set one")
+		return Session{}, apperr.Conflict("you have no password yet; ask an admin for a link to set one")
 	}
 	ok, err := checkPassword(ctx, *old, current)
 	if err != nil {
-		return apperr.Wrap("checking password", err)
+		return Session{}, apperr.Wrap("checking password", err)
 	}
 	if !ok {
-		return apperr.Invalid("current password", "is wrong")
+		return Session{}, apperr.Invalid("current password", "is wrong")
 	}
 	if password == current {
-		return apperr.Invalid("new password", "must differ from the current one")
+		return Session{}, apperr.Invalid("new password", "must differ from the current one")
 	}
 	hash, err := hashPassword(ctx, password)
 	if err != nil {
-		return err
+		return Session{}, err
 	}
+	var sess Session
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The hashing took a while: a reset or change made meanwhile wins.
 		tag, err := tx.Exec(ctx,
@@ -396,15 +398,20 @@ func (s *Service) ChangePassword(ctx context.Context, by audit.Actor, keepSessio
 		if tag.RowsAffected() == 0 {
 			return apperr.Conflict("your password was changed or reset at the same time; log in again")
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2`,
-			by.UserID, tokenHash(keepSession)); err != nil {
+		if err := endSessions(ctx, tx, by.UserID); err != nil {
+			return err
+		}
+		if sess, err = s.startSession(ctx, tx, by.UserID); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, s.tenant.ID, by, audit.Event{
 			Action: "user.password_changed", TargetType: "user", TargetID: by.UserID,
 		})
 	})
-	return apperr.Wrap("changing password", err)
+	if err != nil {
+		return Session{}, apperr.Wrap("changing password", err)
+	}
+	return sess, nil
 }
 
 // newLink replaces the user's password link with a new one.

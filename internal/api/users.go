@@ -64,8 +64,8 @@ func (h *Handler) setPassword(w http.ResponseWriter, r *http.Request) {
 	h.done(w, r, h.auth.SetPassword(r.Context(), in.Token, in.Password))
 }
 
-// changePassword is for a login session only: it keeps that session, and a
-// leaked API token must not become a way to guess its owner's password.
+// changePassword is for a login session only: it replaces that session, and
+// a leaked API token must not become a way to guess its owner's password.
 func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	if _, ok := currentToken(r); ok {
 		h.fail(w, r, apperr.Forbidden("an API token can't change a password; sign in to change it"))
@@ -78,9 +78,14 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
-	// A stolen session must not allow more guesses than the login form does.
-	if !allow(w, h.limits.authPerIP, clientIP(r)) || !allow(w, h.limits.loginPerEmail, currentUser(r).Email) {
+	// A stolen session must not allow fast guessing. The limit isn't shared
+	// with login's, which anyone who knows the email can use up.
+	if !allow(w, h.limits.authPerIP, clientIP(r)) || !allow(w, h.limits.passwordPerUser, currentUser(r).ID.String()) {
 		return
 	}
-	h.done(w, r, h.auth.ChangePassword(r.Context(), actor(r), sessionToken(r), in.Current, in.New))
+	sess, err := h.auth.ChangePassword(r.Context(), actor(r), in.Current, in.New)
+	if err == nil {
+		h.setSession(w, sess)
+	}
+	h.done(w, r, err)
 }

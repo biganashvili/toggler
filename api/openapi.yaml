@@ -209,10 +209,11 @@ paths:
       operationId: changePassword
       summary: Change your own password.
       description: >
-        Needs a login session: an API token gets 403. Your other sessions end;
-        this one and your API tokens keep working. Without a password (single sign-on or
+        Needs a login session: an API token gets 403. All your sessions end,
+        and the `toggler_session` cookie is set to a new one, so you stay
+        logged in here. Your API tokens keep working. Without a password (single sign-on or
         provisioned users) the answer is 409: an admin can reset it to get
-        you a link. Limited per IP and per account, together with logging in.
+        you a link. Limited per IP and, separately from logging in, per user.
       security:
         - session: []
       requestBody:
@@ -224,6 +225,10 @@ paths:
       responses:
         "204":
           description: The password is changed.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
         "401":
           $ref: "#/components/responses/Problem"
         "403":

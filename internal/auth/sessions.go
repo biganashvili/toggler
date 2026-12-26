@@ -68,10 +68,25 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, Sess
 
 	var sess Session
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var err error
+		// The check took a while: a password change, reset or disable made
+		// meanwhile wins. Locking the user waits for one in progress, and one
+		// that comes later finds this session and ends it.
+		var id uuid.UUID
+		err := tx.QueryRow(ctx,
+			`SELECT id FROM users WHERE id = $1 AND password_hash = $2 AND disabled_at IS NULL FOR UPDATE`,
+			u.ID, *hash).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBadCredentials
+		}
+		if err != nil {
+			return err
+		}
 		sess, err = s.startSession(ctx, tx, u.ID)
 		return err
 	})
+	if errors.Is(err, ErrBadCredentials) {
+		return User{}, Session{}, ErrBadCredentials
+	}
 	if err != nil {
 		return User{}, Session{}, fmt.Errorf("creating session: %w", err)
 	}

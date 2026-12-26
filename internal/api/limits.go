@@ -12,18 +12,20 @@ import (
 // limits are the rate limits on /api/v1 (PLAN S2). The SDK and OFREP
 // endpoints are not limited.
 type limits struct {
-	apiPerIP      *ratelimit.Limiter // every /api/v1 request
-	apiPerUser    *ratelimit.Limiter // every signed-in request
-	authPerIP     *ratelimit.Limiter // login, setup and password attempts
-	loginPerEmail *ratelimit.Limiter // login and password change attempts per account
+	apiPerIP        *ratelimit.Limiter // every /api/v1 request
+	apiPerUser      *ratelimit.Limiter // every signed-in request
+	authPerIP       *ratelimit.Limiter // login, setup and password attempts
+	loginPerEmail   *ratelimit.Limiter // login attempts per account
+	passwordPerUser *ratelimit.Limiter // password change attempts per signed-in user
 }
 
 func newLimits() limits {
 	return limits{
-		apiPerIP:      ratelimit.New(600, 100*time.Millisecond), // 600 at once, 10/s after
-		apiPerUser:    ratelimit.New(300, 200*time.Millisecond), // 300 at once, 5/s after
-		authPerIP:     ratelimit.New(20, 3*time.Second),         // 20 at once, 20/min after
-		loginPerEmail: ratelimit.New(5, 12*time.Second),         // 5 at once, 5/min after
+		apiPerIP:        ratelimit.New(600, 100*time.Millisecond), // 600 at once, 10/s after
+		apiPerUser:      ratelimit.New(300, 200*time.Millisecond), // 300 at once, 5/s after
+		authPerIP:       ratelimit.New(20, 3*time.Second),         // 20 at once, 20/min after
+		loginPerEmail:   ratelimit.New(5, 12*time.Second),         // 5 at once, 5/min after
+		passwordPerUser: ratelimit.New(5, 12*time.Second),         // the same
 	}
 }
 

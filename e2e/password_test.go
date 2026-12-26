@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/biganashvili/toggler/internal/servertest"
 )
@@ -23,11 +25,22 @@ func TestAUserChangesTheirOwnPassword(t *testing.T) {
 	_, here := newUser(t, srv, admin, "dana@example.com", "member")
 	elsewhere := login(t, srv, "dana@example.com", memberPassword)
 
-	wantStatus(t, changePassword(t, srv, here, memberPassword, newPassword), http.StatusNoContent)
+	r := changePassword(t, srv, here, memberPassword, newPassword)
+	wantStatus(t, r, http.StatusNoContent)
 
-	// This session stays; the user's others end, and nobody else's do.
-	wantStatus(t, call(t, srv.URL, "GET", "/api/v1/me", nil, here), http.StatusOK)
-	wantProblem(t, call(t, srv.URL, "GET", "/api/v1/me", nil, elsewhere), http.StatusUnauthorized)
+	// The browser gets a new session. The user's old ones all end, this one
+	// included, as its cookie may have been copied. Nobody else's do.
+	i := slices.IndexFunc(r.Cookies, func(c *http.Cookie) bool { return c.Name == sessionCookie })
+	if i < 0 {
+		t.Fatalf("changing the password set no %s cookie", sessionCookie)
+	}
+	if c := r.Cookies[i]; !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.MaxAge <= 0 {
+		t.Errorf("cookie = %v, want it hardened and lasting, like login's", c)
+	}
+	wantStatus(t, call(t, srv.URL, "GET", "/api/v1/me", nil, r.Cookies[i]), http.StatusOK)
+	for _, c := range []*http.Cookie{here, elsewhere} {
+		wantProblem(t, call(t, srv.URL, "GET", "/api/v1/me", nil, c), http.StatusUnauthorized)
+	}
 	wantStatus(t, call(t, srv.URL, "GET", "/api/v1/me", nil, admin), http.StatusOK)
 	wantProblem(t, attemptLogin(t, srv, "dana@example.com", memberPassword), http.StatusUnauthorized)
 	login(t, srv, "dana@example.com", newPassword)
@@ -79,11 +92,72 @@ func TestAnAPITokenCannotChangeThePassword(t *testing.T) {
 	login(t, srv, adminEmail, adminPassword)
 }
 
-func TestChangingAPasswordSharesTheLoginLimitPerAccount(t *testing.T) {
-	srv, admin := adminSession(t, servertest.DefaultEnv(t)) // logging in took one of the 5
+func TestPasswordChangesAreLimitedPerUserApartFromLogins(t *testing.T) {
+	srv, admin := adminSession(t, servertest.DefaultEnv(t))
 
-	for i := range 4 {
+	for i := range 5 {
 		wantProblem(t, changePassword(t, srv, admin, "guess "+fmt.Sprint(i), newPassword), http.StatusUnprocessableEntity)
 	}
 	wantRateLimited(t, changePassword(t, srv, admin, adminPassword, newPassword))
+	login(t, srv, adminEmail, adminPassword)
+}
+
+func TestFailedLoginsDoNotBlockChangingThePassword(t *testing.T) {
+	srv, admin := adminSession(t, servertest.DefaultEnv(t)) // logging in took one of the 5
+
+	for i := range 4 {
+		wantProblem(t, attemptLogin(t, srv, adminEmail, "wrong password "+fmt.Sprint(i)), http.StatusUnauthorized)
+	}
+	wantRateLimited(t, attemptLogin(t, srv, adminEmail, adminPassword))
+	wantStatus(t, changePassword(t, srv, admin, adminPassword, newPassword), http.StatusNoContent)
+}
+
+// A login checks the password before it starts the session. What happens to
+// the user in between decides whether it gets one.
+func TestALoginOverlappingAChangeToTheUser(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		want         int
+	}{
+		{"password changed", `UPDATE users SET password_hash = 'another' WHERE email = $1`, http.StatusUnauthorized},
+		{"password reset", `UPDATE users SET password_hash = NULL WHERE email = $1`, http.StatusUnauthorized},
+		{"disabled", `UPDATE users SET disabled_at = now() WHERE email = $1`, http.StatusUnauthorized},
+		{"role changed", `UPDATE users SET role = 'admin' WHERE email = $1`, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := servertest.DefaultEnv(t)
+			srv, admin := adminSession(t, env)
+			newUser(t, srv, admin, "dana@example.com", "member")
+
+			// The change is in progress until the login has checked the old
+			// password and waits to start its session.
+			ctx := context.Background()
+			tx, err := servertest.Connect(t, env["DATABASE_URL"]).Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := tx.Exec(ctx, tc.change, "dana@example.com"); err != nil {
+				t.Fatal(err)
+			}
+			done := goCall(t, srv.URL, "POST", "/api/v1/auth/login",
+				map[string]string{"email": "dana@example.com", "password": memberPassword}, nil)
+			watch := servertest.Connect(t, env["DATABASE_URL"])
+			waitUntil(t, 10*time.Second, "waiting for the change", func() bool {
+				if len(done) > 0 {
+					t.Fatalf("the login answered %d without waiting for the change", (<-done).Status)
+				}
+				var waiting bool
+				if err := watch.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+				return waiting
+			})
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wantStatus(t, <-done, tc.want)
+		})
+	}
 }
